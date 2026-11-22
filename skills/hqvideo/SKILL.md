@@ -113,6 +113,9 @@ Rules that make a video render correctly:
   0.85)` for a transparent one, `SANS`, `MONO`, `colorOf(label)`. The colors are those of the course (see below): never
   hard-code a background such as `"rgba(18,28,58,0.85)"`, and do not name a color in the narration.
 - **`<Header title tag? />`**: title of the scene, top left, tag above it (course, series, exercise).
+- **`<Tex size? display? color? opacity?>`**: a formula in LaTeX (KaTeX), written as a raw string:
+  ``<Tex size={46} display>{String.raw`\lim_{x\to3}\frac{x-1}{x+3}=\boxed{\frac13}`}</Tex>``. HTML, inside `<AbsoluteFill>`;
+  `display` gives full-size fractions and limits; the color is inherited. Use it for every formula of a mathematics video.
 - **`<Svg>`**: a full-screen SVG in the video's coordinates; `filter="url(#glow)"` and `url(#soft)` are available.
 - **`<Val x y label size? opacity? scale? glow? />`**: a value chip (`0`, `1`, `A`, `/B`, `D2`), colored by its label.
 - **`<TruthTable t={{ x, y, rowH, vars: ["C","B","A"] }} name values appear? rows? hi? emphasis? groups? />`**:
@@ -174,6 +177,8 @@ example `network-lab.tsx` before writing one.
    library -- tag video:<name> --course <CODE> --tags "vidéo,explication,<topic>"` (or the `tag_library_item` MCP
    tool). The item exists on the server only after the push.
 
-Other options: `--quality medium` (720p, faster), `--no-subtitles`, `--jobs N` (browser tabs drawing in parallel).
+Other options: `--voice kokoro` with `--audio` (the lighter voice of the `voice` module: a second per line instead of
+twenty, for a long video wanted quickly; with `--quality medium` a render takes about the duration of the video),
+`--keys N` (with `--check`: N key frames instead of twelve, to see every line of a long video), `--quality medium` (720p, faster), `--no-subtitles`, `--jobs N` (browser tabs drawing in parallel).
 
 Through the MCP server, `render_hq_video` takes the same two parts (`code`, `narration`) with `audio` and `check`.
