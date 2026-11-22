@@ -2,7 +2,7 @@
  * HEIG-Kit high quality videos module: renders scenes written in React (HTML, CSS, SVG) to a video with Remotion,
  * frame by frame in a headless Chromium, optionally with a spoken narration.
  *
- *   npm run hqvideo -- <video.tsx> [--audio] [--quality low|medium|high] [--open] [--frames] [--check] [--no-subtitles]
+ *   npm run hqvideo -- <video.tsx> [--audio] [--voice omnivoice|kokoro] [--quality low|medium|high] [--open] [--frames] [--check] [--keys N] [--no-subtitles]
  *                      [--narration <file.json>] [--jobs N] [--out <folder>]
  *                      [--course RXI] [--mood nuit|encre|neon|aube]
  *   npm run hqvideo -- --where    default folder for generated videos
@@ -29,7 +29,7 @@ import { bundle } from "@remotion/bundler";
 import { ensureBrowser, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import { CACHE_DIR } from "../../src/paths.js";
 import { themeFor } from "../../src/themes.js";
-import { HQ_VOICE_ID, omnivoiceHome, omnivoicePython, outputDir } from "../../src/vendor.js";
+import { HQ_VOICE_ID, VOICE_ID, kokoroModelFile, kokoroPython, kokoroVoicesFile, omnivoiceHome, omnivoicePython, outputDir } from "../../src/vendor.js";
 import { parseWav, wavSeconds } from "../voice/track.js";
 import { FPS, type NarrationScene, type VideoData, buildTimeline, keyFrames, parseNarration, readingSeconds } from "./timeline.js";
 
@@ -41,12 +41,14 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     audio: { type: "boolean", default: false },
+    voice: { type: "string", default: "omnivoice" },
     quality: { type: "string", default: "high" },
     open: { type: "boolean", default: false },
     out: { type: "string" },
     where: { type: "boolean", default: false },
     check: { type: "boolean", default: false },
     frames: { type: "boolean", default: false },
+    keys: { type: "string" },
     "no-subtitles": { type: "boolean", default: false },
     narration: { type: "string" },
     jobs: { type: "string" },
@@ -66,7 +68,7 @@ function fail(message: string): never {
 }
 
 const [file] = positionals;
-if (!file) fail("Usage: npm run hqvideo -- <video.tsx> [--audio] [--quality low|medium|high] [--open] [--frames] [--check] [--no-subtitles] [--narration <file.json>] [--jobs N] [--out <folder>] [--course <CODE>] [--mood <name>]");
+if (!file) fail("Usage: npm run hqvideo -- <video.tsx> [--audio] [--voice omnivoice|kokoro] [--quality low|medium|high] [--open] [--frames] [--check] [--keys N] [--no-subtitles] [--narration <file.json>] [--jobs N] [--out <folder>] [--course <CODE>] [--mood <name>]");
 if (!SCALE[values.quality]) fail(`Invalid --quality "${values.quality}", expected low, medium or high`);
 /** Browser tabs drawing frames in parallel: half the processors, at most 8 (each tab takes a few hundred MB). */
 const jobs = values.jobs ? Number(values.jobs) : Math.min(8, Math.max(1, Math.floor(os.availableParallelism() / 2)));
@@ -93,7 +95,11 @@ try {
   fail(`Invalid narration (${path.basename(narrationFile)}): ${error instanceof Error ? error.message : error}`);
 }
 const audio = values.audio && !values.check;
-if (audio && !existsSync(omnivoicePython())) fail("The voice of the high quality videos is not installed: npm run setup -- hqvideo");
+if (values.voice !== "omnivoice" && values.voice !== "kokoro") fail(`Invalid --voice "${values.voice}", expected omnivoice or kokoro`);
+/** Kokoro (the voice of the normal videos) speaks a line in about a second: less natural, for a long video wanted soon. */
+const kokoro = values.voice === "kokoro";
+if (audio && kokoro && ![kokoroPython(), kokoroModelFile(), kokoroVoicesFile()].every((f) => existsSync(f))) fail("The Kokoro voice is not installed: npm run setup -- voice");
+if (audio && !kokoro && !existsSync(omnivoicePython())) fail("The voice of the high quality videos is not installed: npm run setup -- hqvideo");
 
 const folder = path.resolve(values.out ?? outputDir("videos"));
 mkdirSync(folder, { recursive: true });
@@ -110,19 +116,21 @@ function open(target: string): void {
 function speak(texts: string[]): Map<string, string> {
   const cache = path.join(CACHE_DIR, "hqvoice");
   mkdirSync(cache, { recursive: true });
-  const fileOf = (text: string) => path.join(cache, `${createHash("sha256").update(`${HQ_VOICE_ID}\n${text}`).digest("hex").slice(0, 32)}.wav`);
+  const fileOf = (text: string) => path.join(cache, `${createHash("sha256").update(`${kokoro ? VOICE_ID : HQ_VOICE_ID}\n${text}`).digest("hex").slice(0, 32)}.wav`);
   const unique = [...new Set(texts)];
   const missing = unique.filter((text) => !existsSync(fileOf(text)));
   if (missing.length > 0) {
     const lines = path.join(work, "lines.json");
     writeFileSync(lines, JSON.stringify(missing.map((text) => ({ text, file: fileOf(text) }))));
     const voice = path.join(HERE, "voice");
-    const result = spawnSync(omnivoicePython(), [path.join(HERE, "synth.py"), path.join(voice, "reference.wav"), path.join(voice, "reference.txt"), lines], {
-      encoding: "utf-8",
-      // The model is only read (the worker of the remote server has a read-only system): caches go to the temporary folder.
-      env: { ...process.env, HF_HOME: omnivoiceHome(), HF_HUB_OFFLINE: "1", PYTHONWARNINGS: "ignore", TOKENIZERS_PARALLELISM: "false", NUMBA_CACHE_DIR: path.join(work, "numba"), MPLCONFIGDIR: path.join(work, "matplotlib") },
-      maxBuffer: 20 * 1024 * 1024,
-    });
+    const result = kokoro
+      ? spawnSync(kokoroPython(), [path.join(HERE, "..", "voice", "synth.py"), kokoroModelFile(), kokoroVoicesFile(), lines], { encoding: "utf-8", maxBuffer: 20 * 1024 * 1024 })
+      : spawnSync(omnivoicePython(), [path.join(HERE, "synth.py"), path.join(voice, "reference.wav"), path.join(voice, "reference.txt"), lines], {
+          encoding: "utf-8",
+          // The model is only read (the worker of the remote server has a read-only system): caches go to the temporary folder.
+          env: { ...process.env, HF_HOME: omnivoiceHome(), HF_HUB_OFFLINE: "1", PYTHONWARNINGS: "ignore", TOKENIZERS_PARALLELISM: "false", NUMBA_CACHE_DIR: path.join(work, "numba"), MPLCONFIGDIR: path.join(work, "matplotlib") },
+          maxBuffer: 20 * 1024 * 1024,
+        });
     if (result.status !== 0) fail(`Speech synthesis failed:\n${(result.stderr || result.error?.message || "").split("\n").slice(-15).join("\n")}`);
   }
   console.log(`Voice: ${unique.length} line${unique.length > 1 ? "s" : ""}, ${missing.length} synthesized.`);
@@ -199,7 +207,8 @@ try {
   const chromiumOptions = process.platform === "linux" ? { gl: "swangle" as const } : {};
   const composition = await selectComposition({ serveUrl, id: "Video", chromiumOptions, timeoutInMilliseconds: 90_000 }).catch((error) => fail(`The video does not start:\n${errorText(error)}`));
   const seconds = (timeline.total / FPS).toFixed(1);
-  const frames = keyFrames(timeline);
+  // --keys N: more key frames than the usual dozen, to look at every line of a long video.
+  const frames = keyFrames(timeline, values.keys ? Math.max(1, Number(values.keys) || 12) : undefined);
 
   if (values.check) {
     // 3a. Only the key frames, as still images.
