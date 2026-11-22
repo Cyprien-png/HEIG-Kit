@@ -150,9 +150,15 @@ graphics tablet belongs to one computer). A shortcut is a key, alone or with mod
 of the mouse, recorded by pressing it; it either selects a tool or lends it while it is held, then gives the previous
 one back. By default the button of a stylus (the right button of a mouse) and its eraser end erase while they are
 held, the space bar lends the hand, and P, H, E, T, S, V select the pen, highlighter, eraser, text, shape and move
-tools. A button pressed or released while the tip stays on the page changes tool in the middle of the stroke: what was
+tools. A held button only chooses the tool: nothing is erased until the pointer presses the page (the main button of
+a mouse, the tip of a stylus). A button pressed or released while the tip stays on the page changes tool in the middle of the stroke: what was
 drawn is saved and the stroke goes on with the other tool. A stylus whose button the browser does not report is given
 a key in the driver of the tablet, and that key is bound « Tant que maintenu ».
+
+The same settings hold « Formes automatiques » (`web/src/lib/autoshape.ts`, off by default, kept in the browser): a pen
+stroke whose tip then stays still for half a second becomes the shape it looks like, a straight line, a circle or an
+ellipse, or a rectangle; without lifting, sliding moves the end of the line or resizes the shape around its centre, and
+lifting saves it as an ordinary shape. A stroke that looks like none of them stays as drawn.
 
 « Soumettre » renders the pages of the copy with their annotations as images, creates a correction from them
 (state `received`, linked to the mock exam or past exam, with the choice of counting it in the profile or not) and
