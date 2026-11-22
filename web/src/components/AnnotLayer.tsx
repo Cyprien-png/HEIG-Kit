@@ -243,8 +243,9 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
   const track = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     const bound = held(e.buttons);
     const tool = bound ?? style.tool;
-    // A stylus presses with its tip, whatever its buttons say; a mouse also draws with a bound button alone.
-    const pressing = (e.buttons & 1) !== 0 || (e.pointerType === "pen" ? e.pressure > 0 : bound !== undefined);
+    // A held button only chooses the tool: nothing is drawn nor erased until the pointer presses the page, with its
+    // main button or, for a stylus, its tip (whatever its buttons say) or its eraser end, which is a contact itself.
+    const pressing = (e.buttons & 1) !== 0 || (e.buttons & 32) !== 0 || (e.pointerType === "pen" && e.pressure > 0);
     const on = pressing && tool !== "hand";
     const p = pointer.current;
     if (!p) {
@@ -311,7 +312,7 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
         height={pixelsH}
         // The click that follows a tap (and the press of a mouse) would move the focus to the page, away from the text
         // field that the tap has just opened: the canvas never takes the focus, a text is finished by `up`.
-        // It listens with the hand tool too: a bound button draws from there (the eraser under the stylus button).
+        // It listens with the hand tool too: a bound button lends its tool from there (the eraser under the stylus button).
         onMouseDown={(e) => e.preventDefault()}
         onPointerDown={down}
         onPointerMove={move}
