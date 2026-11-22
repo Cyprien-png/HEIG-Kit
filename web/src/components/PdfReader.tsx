@@ -7,6 +7,7 @@ import {
   BackspaceIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  Cog6ToothIcon,
   HandRaisedIcon,
   MagnifyingGlassMinusIcon,
   MagnifyingGlassPlusIcon,
@@ -20,8 +21,10 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { COLORS, STROKES, TEXT_SIZES, type Op, type ShapeKind } from "../lib/annotations";
 import { MAX_CANVAS_PIXELS, openPdf } from "../lib/pdf";
+import { type Binding, type Tool, loadBindings, matchKey, pointerTool, saveBindings, shortcutOf } from "../lib/shortcuts";
 import type { AnnotationsApi } from "../lib/useAnnotations";
-import { AnnotLayer, type GestureState, type Tool, type ToolStyle } from "./AnnotLayer";
+import { AnnotLayer, type GestureState, type ToolStyle } from "./AnnotLayer";
+import { ShortcutSettings } from "./ShortcutSettings";
 import { IconButton, cx } from "./ui";
 
 export interface PdfInfo {
@@ -78,6 +81,19 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
   const [color, setColor] = useState(COLORS[0]);
   const [stroke, setStroke] = useState(1);
   const [textSize, setTextSize] = useState(1);
+  // Shortcuts: a key or a button held lends its tool for as long as it is held, over the selected one.
+  const [bindings, setBindings] = useState<Binding[]>(loadBindings);
+  const [keyHeld, setKeyHeld] = useState<Tool>();
+  const [buttonHeld, setButtonHeld] = useState<Tool>();
+  const [settings, setSettings] = useState(false);
+  const holds = useRef<{ code: string; tool: Tool }[]>([]);
+  /** The tool the pointers draw with; a button held on a pointer still goes over it, event by event. */
+  const active = keyHeld ?? tool;
+  const held = useCallback((buttons: number) => pointerTool(bindings, buttons), [bindings]);
+  const changeBindings = (next: Binding[]) => {
+    setBindings(next);
+    saveBindings(next);
+  };
 
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -171,14 +187,20 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
   const pinch = useRef<{ dist: number; zoom: number; fx: number; fy: number; left: number; top: number } | undefined>(undefined);
   const pan = useRef<{ x: number; y: number; t: number; vx: number; vy: number } | undefined>(undefined);
   const inertia = useRef(0);
-  const toolRef = useRef(tool);
-  toolRef.current = tool;
+  const toolRef = useRef(active);
+  toolRef.current = active;
   const editing = !!edit;
+  /** Shows the tool of the button a pointer holds, also while it only hovers. */
+  const watchButtons = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (editing) setButtonHeld(e.type === "pointerleave" || e.type === "pointercancel" ? undefined : held(e.buttons));
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = scroller.current;
     if (!el) return;
     cancelAnimationFrame(inertia.current);
+    watchButtons(e);
+    const bound = editing ? held(e.buttons) : undefined;
     if (e.pointerType === "touch") {
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.current.size === 2) {
@@ -191,7 +213,8 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
       }
       if (touches.current.size > 2) return;
       if (editing && toolRef.current !== "hand") return;
-    } else if (!(e.pointerType === "mouse" && e.button === 0 && (!editing || toolRef.current === "hand"))) return;
+      // A mouse or a stylus scrolls with the hand: the selected tool on the main button, or a button bound to it.
+    } else if (!((e.button === 0 || bound !== undefined) && (!editing || (bound ?? toolRef.current) === "hand"))) return;
     if (gesture.current.active) return;
     el.setPointerCapture(e.pointerId);
     pan.current = { x: e.clientX, y: e.clientY, t: performance.now(), vx: 0, vy: 0 };
@@ -199,6 +222,7 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = scroller.current;
     if (!el) return;
+    watchButtons(e);
     if (e.pointerType === "touch" && touches.current.has(e.pointerId)) touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const p = pinch.current;
     if (p && touches.current.size >= 2) {
@@ -228,6 +252,7 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
   };
   const onPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = scroller.current;
+    watchButtons(e);
     touches.current.delete(e.pointerId);
     if (touches.current.size < 2) pinch.current = undefined;
     if (touches.current.size === 0) gesture.current.active = false;
@@ -299,9 +324,25 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
   }, [isFull]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const typing = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.tagName === "TEXTAREA" || target.tagName === "INPUT") return;
+      return target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.tagName === "SELECT";
+    };
+    const release = (code?: string) => {
+      holds.current = code ? holds.current.filter((h) => h.code !== code) : [];
+      setKeyHeld(holds.current.at(-1)?.tool);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      // The settings read the keys themselves, to bind them.
+      if (settings || typing(e)) return;
+      const binding = edit ? matchKey(bindings, e) : undefined;
+      if (binding) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (binding.mode === "switch") return setTool(binding.tool);
+        holds.current = [...holds.current.filter((h) => h.code !== e.code), { code: e.code, tool: binding.tool }];
+        return setKeyHeld(binding.tool);
+      }
       if (e.key === "Escape" && overlay) onClose?.();
       else if ((e.key === "+" || e.key === "=") && !e.metaKey && !e.ctrlKey) zoomTo(zoomRef.current * 1.25);
       else if (e.key === "-" && !e.metaKey && !e.ctrlKey) zoomTo(zoomRef.current / 1.25);
@@ -312,11 +353,27 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
         else edit.undo();
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!holds.current.some((h) => h.code === e.code)) return;
+      // A held space bar must not also press the button that has the focus.
+      e.preventDefault();
+      release(e.code);
+    };
+    // A key released in another window never comes back up here.
+    const onBlur = () => release();
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [overlay, onClose, zoomTo, edit]);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [overlay, onClose, zoomTo, edit, bindings, settings]);
 
-  const style: ToolStyle = useMemo(() => ({ tool, shape, color, width: STROKES[stroke].w, textSize: TEXT_SIZES[textSize].s }), [tool, shape, color, stroke, textSize]);
+  const style: ToolStyle = useMemo(() => ({ tool: active, shape, color, width: STROKES[stroke].w, textSize: TEXT_SIZES[textSize].s }), [active, shape, color, stroke, textSize]);
+  // The right button, when it is bound, draws: no menu of the browser over the page.
+  const rightBound = editing && bindings.some((b) => b.trigger.kind === "pointer" && b.trigger.button === 2);
 
   const body = (
     <div ref={root} className={cx("flex flex-col bg-canvas text-ink", isFull ? "fixed inset-0 z-[100]" : cx("relative rounded-xl border border-line overflow-hidden", className ?? "h-[calc(100vh-14rem)] min-h-[480px]"))}>
@@ -360,8 +417,10 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
 
       {edit && (
         <Toolbar
-          tool={tool}
+          tool={buttonHeld ?? active}
           setTool={setTool}
+          bindings={bindings}
+          openSettings={() => setSettings(true)}
           shape={shape}
           setShape={setShape}
           color={color}
@@ -382,8 +441,10 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
+        onPointerLeave={watchButtons}
+        onContextMenu={rightBound ? (e) => e.preventDefault() : undefined}
         className="relative flex-1 overflow-auto bg-surface-2 select-none"
-        style={{ touchAction: "none", cursor: !edit || tool === "hand" ? "grab" : undefined, overscrollBehavior: "contain" }}
+        style={{ touchAction: "none", cursor: !edit || (buttonHeld ?? active) === "hand" ? "grab" : undefined, overscrollBehavior: "contain" }}
       >
         {error ? (
           <p className="p-6 text-sm text-bad">{error}</p>
@@ -401,12 +462,14 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
                 style={{ width: cssW, height: pageH(i) }}
               >
                 <PageCanvas pdf={pdf} n={i + 1} cssW={cssW} cssH={pageH(i)} base={size} scroller={scroller} />
-                {edit && <AnnotLayer page={i + 1} cssW={cssW} cssH={pageH(i)} ops={edit.ops[String(i + 1)] ?? EMPTY} style={style} gesture={gesture} commit={edit.commit} />}
+                {edit && <AnnotLayer page={i + 1} cssW={cssW} cssH={pageH(i)} ops={edit.ops[String(i + 1)] ?? EMPTY} style={style} gesture={gesture} held={held} commit={edit.commit} />}
               </div>
             ))}
           </div>
         )}
       </div>
+      {/* Inside the reader: full screen only shows what the reader holds. */}
+      {edit && settings && <ShortcutSettings bindings={bindings} onChange={changeBindings} onClose={() => setSettings(false)} />}
     </div>
   );
   // An overlay is a child of <body>: no ancestor of the application can clip it or stack above it.
@@ -510,13 +573,19 @@ interface ToolbarProps {
   setStroke: (n: number) => void;
   textSize: number;
   setTextSize: (n: number) => void;
+  bindings: Binding[];
+  openSettings: () => void;
   edit: NonNullable<Props["edit"]>;
   page: number;
 }
 
-function Toolbar({ tool, setTool, shape, setShape, color, setColor, stroke, setStroke, textSize, setTextSize, edit, page }: ToolbarProps) {
+function Toolbar({ tool, setTool, shape, setShape, color, setColor, stroke, setStroke, textSize, setTextSize, bindings, openSettings, edit, page }: ToolbarProps) {
+  const hint = (id: Tool, label: string) => {
+    const shortcut = shortcutOf(bindings, id);
+    return shortcut ? `${label} (${shortcut})` : label;
+  };
   const toolButton = (id: Tool, label: string, icon: ReactNode) => (
-    <button key={id} onClick={() => setTool(id)} aria-pressed={tool === id} title={label} className={cx("flex h-10 min-w-10 shrink-0 flex-col items-center justify-center rounded-lg px-2 text-[10px] leading-tight", tool === id ? "bg-accent text-accent-ink" : "text-ink-2 hover:bg-surface-2")}>
+    <button key={id} onClick={() => setTool(id)} aria-pressed={tool === id} title={hint(id, label)} className={cx("flex h-10 min-w-10 shrink-0 flex-col items-center justify-center rounded-lg px-2 text-[10px] leading-tight", tool === id ? "bg-accent text-accent-ink" : "text-ink-2 hover:bg-surface-2")}>
       <span className="grid h-5 w-5 place-items-center text-base font-semibold">{icon}</span>
       <span>{label}</span>
     </button>
@@ -569,6 +638,9 @@ function Toolbar({ tool, setTool, shape, setShape, color, setColor, stroke, setS
       </IconButton>
       <IconButton label={`Effacer toute la page ${page}`} onClick={() => confirm(`Effacer tout ce qui est écrit sur la page ${page} ?`) && edit.clearPage(page)} disabled={!edit.ops[String(page)]} className="shrink-0">
         <TrashIcon className="h-5 w-5" />
+      </IconButton>
+      <IconButton label="Raccourcis des outils" onClick={openSettings} className="shrink-0">
+        <Cog6ToothIcon className="h-5 w-5" />
       </IconButton>
       {edit.status && <span className="ml-1 shrink-0 whitespace-nowrap pr-1 text-xs text-ink-3">{edit.status}</span>}
     </div>
