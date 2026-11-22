@@ -145,6 +145,15 @@ fingers no longer draw, only scroll). Annotations are saved by page in the datab
 coordinates relative to the page, so they follow the zoom and the screen (`src/app/workcopies.ts`). A copy edited from
 two devices is protected by a revision number: the second device is told « Modifiée ailleurs » and reloads.
 
+The tools have shortcuts, set with the gear of the toolbar (`web/src/lib/shortcuts.ts`, kept in the browser: a
+graphics tablet belongs to one computer). A shortcut is a key, alone or with modifiers, or a button of the stylus or
+of the mouse, recorded by pressing it; it either selects a tool or lends it while it is held, then gives the previous
+one back. By default the button of a stylus (the right button of a mouse) and its eraser end erase while they are
+held, the space bar lends the hand, and P, H, E, T, S, V select the pen, highlighter, eraser, text, shape and move
+tools. A button pressed or released while the tip stays on the page changes tool in the middle of the stroke: what was
+drawn is saved and the stroke goes on with the other tool. A stylus whose button the browser does not report is given
+a key in the driver of the tablet, and that key is bound « Tant que maintenu ».
+
 « Soumettre » renders the pages of the copy with their annotations as images, creates a correction from them
 (state `received`, linked to the mock exam or past exam, with the choice of counting it in the profile or not) and
 sends it: the agent then corrects it like photographed work (`heig:correct`). Routes: `/api/workcopies` (list, create,
