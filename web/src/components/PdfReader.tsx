@@ -19,6 +19,7 @@ import {
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { loadAutoShape, saveAutoShape } from "../lib/autoshape";
 import { COLORS, STROKES, TEXT_SIZES, type Op, type ShapeKind } from "../lib/annotations";
 import { MAX_CANVAS_PIXELS, openPdf } from "../lib/pdf";
 import { type Binding, type Tool, loadBindings, matchKey, pointerTool, saveBindings, shortcutOf } from "../lib/shortcuts";
@@ -83,6 +84,11 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
   const [textSize, setTextSize] = useState(1);
   // Shortcuts: a key or a button held lends its tool for as long as it is held, over the selected one.
   const [bindings, setBindings] = useState<Binding[]>(loadBindings);
+  const [autoShape, setAutoShape] = useState(loadAutoShape);
+  const changeAutoShape = (on: boolean) => {
+    setAutoShape(on);
+    saveAutoShape(on);
+  };
   const [keyHeld, setKeyHeld] = useState<Tool>();
   const [buttonHeld, setButtonHeld] = useState<Tool>();
   const [settings, setSettings] = useState(false);
@@ -371,7 +377,7 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
     };
   }, [overlay, onClose, zoomTo, edit, bindings, settings]);
 
-  const style: ToolStyle = useMemo(() => ({ tool: active, shape, color, width: STROKES[stroke].w, textSize: TEXT_SIZES[textSize].s }), [active, shape, color, stroke, textSize]);
+  const style: ToolStyle = useMemo(() => ({ tool: active, shape, color, width: STROKES[stroke].w, textSize: TEXT_SIZES[textSize].s, autoShape }), [active, shape, color, stroke, textSize, autoShape]);
   // The right button, when it is bound, draws: no menu of the browser over the page.
   const rightBound = editing && bindings.some((b) => b.trigger.kind === "pointer" && b.trigger.button === 2);
 
@@ -469,7 +475,7 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
         )}
       </div>
       {/* Inside the reader: full screen only shows what the reader holds. */}
-      {edit && settings && <ShortcutSettings bindings={bindings} onChange={changeBindings} onClose={() => setSettings(false)} />}
+      {edit && settings && <ShortcutSettings bindings={bindings} onChange={changeBindings} autoShape={autoShape} onAutoShape={changeAutoShape} onClose={() => setSettings(false)} />}
     </div>
   );
   // An overlay is a child of <body>: no ancestor of the application can clip it or stack above it.
@@ -639,7 +645,7 @@ function Toolbar({ tool, setTool, shape, setShape, color, setColor, stroke, setS
       <IconButton label={`Effacer toute la page ${page}`} onClick={() => confirm(`Effacer tout ce qui est écrit sur la page ${page} ?`) && edit.clearPage(page)} disabled={!edit.ops[String(page)]} className="shrink-0">
         <TrashIcon className="h-5 w-5" />
       </IconButton>
-      <IconButton label="Raccourcis des outils" onClick={openSettings} className="shrink-0">
+      <IconButton label="Réglages de l'éditeur" onClick={openSettings} className="shrink-0">
         <Cog6ToothIcon className="h-5 w-5" />
       </IconButton>
       {edit.status && <span className="ml-1 shrink-0 whitespace-nowrap pr-1 text-xs text-ink-3">{edit.status}</span>}

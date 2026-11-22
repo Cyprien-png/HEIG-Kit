@@ -1,11 +1,13 @@
 import { PlusIcon, TrashIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useEffect, useRef, useState } from "react";
 import { type Binding, type Mode, type Tool, type Trigger, DEFAULT_BINDINGS, TOOLS, isModifier, keyTrigger, pointerButton, triggerLabel, withBinding } from "../lib/shortcuts";
-import { Button, IconButton, Kbd, Select } from "./ui";
+import { Button, IconButton, Kbd, Select, Toggle } from "./ui";
 
 interface Props {
   bindings: Binding[];
   onChange: (next: Binding[]) => void;
+  autoShape: boolean;
+  onAutoShape: (on: boolean) => void;
   onClose: () => void;
 }
 
@@ -14,7 +16,7 @@ interface Props {
  * recorded by pressing it: a key (with its modifiers, or a modifier alone), or a button of the stylus or of the mouse
  * over the recording box.
  */
-export function ShortcutSettings({ bindings, onChange, onClose }: Props) {
+export function ShortcutSettings({ bindings, onChange, autoShape, onAutoShape, onClose }: Props) {
   /** The binding whose trigger is being recorded, or "new". */
   const [recording, setRecording] = useState<number | "new">();
   const state = useRef({ bindings, recording, onChange, onClose });
@@ -76,16 +78,24 @@ export function ShortcutSettings({ bindings, onChange, onClose }: Props) {
   const update = (index: number, patch: Partial<Binding>) => onChange(bindings.map((b, i) => (i === index ? { ...b, ...patch } : b)));
 
   return (
-    <div className="absolute inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Raccourcis des outils">
+    <div className="absolute inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Réglages de l'éditeur">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
       <div className="relative max-h-[92%] w-full overflow-y-auto rounded-t-2xl border border-line bg-surface shadow-card sm:max-w-xl sm:rounded-2xl">
         <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface px-4 py-3">
-          <h2 className="text-base font-semibold">Raccourcis des outils</h2>
+          <h2 className="text-base font-semibold">Réglages de l'éditeur</h2>
           <IconButton label="Fermer" onClick={onClose}>
             <XMarkIcon className="h-5 w-5" />
           </IconButton>
         </header>
         <div className="space-y-4 p-4">
+          <section className="space-y-1.5 border-b border-line pb-4">
+            <Toggle checked={autoShape} onChange={onAutoShape} label="Formes automatiques" />
+            <p className="text-sm text-ink-2">
+              Avec le stylo, garde la pointe immobile à la fin du tracé : un trait devient une ligne droite, un rond un cercle ou une ellipse, un cadre un rectangle. Sans relâcher, glisse ensuite pour déplacer le bout de la ligne ou changer la taille de la forme.
+            </p>
+          </section>
+
+          <h3 className="text-sm font-semibold">Raccourcis des outils</h3>
           <p className="text-sm text-ink-2">
             Une touche, ou un bouton du stylet ou de la souris, choisit un outil. « Tant que maintenu » prête l'outil le temps de l'appui, puis revient au précédent : la gomme sous le bouton du stylet, par exemple.
           </p>

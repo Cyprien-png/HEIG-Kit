@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type PointerEvent as ReactPointerEvent } from "react";
 import { type Op, type ShapeKind, type Shape, type Stroke, type TextOp, HIGHLIGHT_WIDTH, TEXT_LINE, drawOps, hitOp, moveOp, simplify, textLines } from "../lib/annotations";
+import { type Snap, HOLD_MS, HOLD_SLOP, adjust, recognize } from "../lib/autoshape";
 import type { Tool } from "../lib/shortcuts";
 
 export type { Tool };
@@ -12,6 +13,8 @@ export interface ToolStyle {
   width: number;
   /** Text size relative to the page width. */
   textSize: number;
+  /** A pen stroke held still at its end becomes the shape it looks like. */
+  autoShape: boolean;
 }
 
 /** Shared with the reader: a second finger turns the touch into a pan/zoom gesture and cancels what was being drawn. */
@@ -52,6 +55,12 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
   /** A pointer whose buttons went down here: it may start drawing on a later move (see `track`). */
   const armed = useRef<number | undefined>(undefined);
   const frame = useRef(0);
+  // Automatic shapes: where the pen last moved for good, the timer that runs while it stays there, and, once the
+  // stroke became a shape, that shape with the place of the hold (the pointer then adjusts it).
+  const hold = useRef<{ timer: number; x: number; y: number } | undefined>(undefined);
+  const snapped = useRef<{ base: Snap; from: [number, number] } | undefined>(undefined);
+  const size = useRef({ cssW, cssH });
+  size.current = { cssW, cssH };
   // Each text being typed is a session of its own: its field is never reused for the next one, and it is finished
   // once, whoever asks first (a key, a blur, a tap elsewhere that opens another text).
   const [editing, setEditing] = useState<TextSession>();
@@ -84,7 +93,30 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
   useLayoutEffect(paint);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
+  const still = () => {
+    if (hold.current) clearTimeout(hold.current.timer);
+    hold.current = undefined;
+  };
+  /** The pen is at (x, y): if it is still there after the delay, its stroke becomes a shape. */
+  const waitAt = (x: number, y: number) => {
+    still();
+    const timer = window.setTimeout(() => {
+      hold.current = undefined;
+      const d = draft.current;
+      if (!d || d.t !== "pen") return;
+      const base = recognize(d.p, size.current.cssW, size.current.cssH);
+      if (!base) return;
+      draft.current = { t: base.t, c: d.c, w: d.w, a: base.a, b: base.b };
+      snapped.current = { base, from: [x, y] };
+      schedule();
+    }, HOLD_MS);
+    hold.current = { timer, x, y };
+  };
+  useEffect(() => still, []);
+
   const reset = () => {
+    still();
+    snapped.current = undefined;
     draft.current = undefined;
     erased.current.clear();
     moving.current = undefined;
@@ -121,7 +153,8 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
     const [x, y] = at(e);
     pointer.current = { id: e.pointerId, x, y, moved: false, tool };
     if (tool === "pen" || tool === "hl") draft.current = { t: tool, c: style.color, w: tool === "hl" ? HIGHLIGHT_WIDTH : style.width, p: [x, y] };
-    else if (tool === "shape") draft.current = { t: style.shape, c: style.color, w: style.width, a: [x, y], b: [x, y] };
+    if (tool === "pen" && style.autoShape) waitAt(x, y);
+    if (tool === "shape") draft.current = { t: style.shape, c: style.color, w: style.width, a: [x, y], b: [x, y] };
     else if (tool === "erase") eraseAt(x, y);
     else if (tool === "move") {
       const index = topHit(x, y, 10);
@@ -139,9 +172,17 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
       const y = (s.clientY - rect.top) / rect.height;
       if (Math.hypot((x - p.x) * cssW, (y - p.y) * cssH) > MIN_DRAG) p.moved = true;
       const d = draft.current;
-      if (d && (d.t === "pen" || d.t === "hl")) {
+      const snap = snapped.current;
+      if (d && snap) {
+        const s = adjust(snap.base, snap.from, [x, y], cssW, cssH);
+        (d as Shape).a = s.a;
+        (d as Shape).b = s.b;
+      } else if (d && (d.t === "pen" || d.t === "hl")) {
         const n = d.p.length;
         if (Math.hypot((x - d.p[n - 2]) * cssW, (y - d.p[n - 1]) * cssH) >= 1) d.p.push(x, y);
+        // A trembling pen is still held; one that really moved starts the wait again from where it is.
+        const w = hold.current;
+        if (d.t === "pen" && style.autoShape && (!w || Math.hypot((x - w.x) * cssW, (y - w.y) * cssH) > HOLD_SLOP)) waitAt(x, y);
       } else if (d) (d as Shape).b = [x, y];
       else if (p.tool === "erase") eraseAt(x, y);
       else if (moving.current) {
@@ -159,6 +200,8 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
     const wasErased = [...erased.current];
     const m = moving.current;
     const moved = p.moved;
+    still();
+    snapped.current = undefined;
     pointer.current = undefined;
     draft.current = undefined;
     erased.current = new Set();
