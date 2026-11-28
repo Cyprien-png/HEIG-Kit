@@ -9,7 +9,7 @@ The repository is also the `heig` Claude Code plugin (`.claude-plugin/`), each s
 
 Follow the `heig:planning` (`skills/planning/SKILL.md`), `heig:deadlines` (`skills/deadlines/SKILL.md`),
 `heig:courses` (`skills/courses/SKILL.md`), `heig:teacher` (`skills/teacher/SKILL.md`, course knowledge base),
-`heig:documents` (`skills/documents/SKILL.md`, PDF/DOCX/HTML), `heig:visuals` (`skills/visuals/SKILL.md`, manim),
+`heig:documents` (`skills/documents/SKILL.md`, PDF/DOCX/HTML), `heig:worksheet` (an exercise series recreated with blank space under every question), `heig:visuals` (`skills/visuals/SKILL.md`, manim),
 `heig:hqvideo` (`skills/hqvideo/SKILL.md`, High quality videos with Remotion; a video request that does not say it first
 asks: normal or High quality, with or without audio),
 `heig:studies` (`skills/studies/SKILL.md`, study plan and course sheets), `heig:grades` (`skills/grades/SKILL.md`,
