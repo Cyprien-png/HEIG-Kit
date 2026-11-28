@@ -122,6 +122,7 @@ npm run kb -- search "diagramme de Hasse" --course MAD
 npm run kb -- exercise 2.22 --course MAD
 npm run kb -- document 3 --pages 41-42
 npm run kb -- figure 3 2              # image file of [figure 2] of document 3
+npm run kb -- pages 3                 # page images of the original PDF, fetched again from Cyberlearn (formulas, layout)
 npm run kb -- documents MAD --type exam
 ```
 

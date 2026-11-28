@@ -2,7 +2,8 @@
  * What HEIG-Kit can do, shared by the command line (src/cli.ts) and the MCP server (src/mcp/host.ts): logins with
  * the saved session and two-step login codes, timetables, GAPS and Cyberlearn information, knowledge base queries.
  */
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { type Credentials, MfaRequiredError } from "./auth/eduid.js";
@@ -22,6 +23,7 @@ import { CACHE_DIR } from "./paths.js";
 import { type KnowledgeBase, LocalKnowledge, RemoteKnowledge } from "./app/knowledge.js";
 import { openDb } from "./rag/db.js";
 import { formatDocuments, formatResults } from "./rag/search.js";
+import { CyberlearnSource } from "./rag/sources/cyberlearn.js";
 import { RemoteClient } from "./remote/client.js";
 import type { ColorMode } from "./render.js";
 import { renderWeekTable, scheduleCourses, startOfWeek } from "./table.js";
@@ -176,13 +178,19 @@ export async function knowledgeBase(args: string[], course?: string, docType?: s
         await writeFile(file, image);
         return file;
       }
+      case "pages": {
+        if (!rest[0]) throw new Error("Usage: npm run kb -- pages <document-id>");
+        const doc = await kb.document(Number(rest[0]));
+        if (!doc) return `Document ${rest[0]} not found.`;
+        return (await originalPages(Number(rest[0]), doc.course, doc.url)).join("\n");
+      }
       case "courses":
         return JSON.stringify(await kb.courses(), null, 2);
       case "documents":
         if (!rest[0]) throw new Error("Usage: npm run kb -- documents <course>");
         return formatDocuments(await kb.documents(rest[0], docType)) || `No documents for ${rest[0]}.`;
       default:
-        throw new Error("Usage: npm run kb -- search|exercise|document|figure|courses|documents …");
+        throw new Error("Usage: npm run kb -- search|exercise|document|figure|pages|courses|documents …");
     }
   } catch (error) {
     if (error instanceof Error && /ECONNREFUSED/.test(error.message)) {
@@ -192,6 +200,28 @@ export async function knowledgeBase(args: string[], course?: string, docType?: s
   } finally {
     await close();
   }
+}
+
+/**
+ * The pages of the original of a Cyberlearn document as images, for what its extracted text loses (formulas, layout):
+ * the PDF is downloaded again from Cyberlearn into the cache and rendered with poppler's pdftoppm.
+ */
+async function originalPages(id: number, course: string | null | undefined, url: string | null | undefined): Promise<string[]> {
+  if (!course || !url || !/cyberlearn/.test(url)) throw new Error(`Document ${id} is not a Cyberlearn file: its original cannot be fetched.`);
+  const folder = path.join(CACHE_DIR, "pages", String(id));
+  const pdf = path.join(folder, "original.pdf");
+  const codes = scheduleCourses((await readCache())?.lessons ?? []);
+  const bytes = await withCyberlearn(false, undefined, async (client) => {
+    const found = (await new CyberlearnSource(client, codes, { only: [course] }).list()).find((d) => d.url === url && /\.pdf$/i.test(d.filename));
+    return found?.load();
+  });
+  if (!bytes) throw new Error(`No PDF behind document ${id} on Cyberlearn (${url}).`);
+  await rm(folder, { recursive: true, force: true });
+  await mkdir(folder, { recursive: true });
+  await writeFile(pdf, bytes);
+  const run = spawnSync("pdftoppm", ["-r", "110", "-png", pdf, path.join(folder, "p")], { encoding: "utf-8" });
+  if (run.error || run.status !== 0) throw new Error(`pdftoppm failed (install poppler: brew install poppler / apt install poppler-utils): ${run.error?.message ?? run.stderr}`);
+  return (await readdir(folder)).filter((name) => name.endsWith(".png")).sort((a, b) => parseInt(a.slice(2)) - parseInt(b.slice(2))).map((name) => path.join(folder, name));
 }
 
 /** Runs `use` with a Cyberlearn client, reusing the saved app token and logging in again when it is missing or expired. */
