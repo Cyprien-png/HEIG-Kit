@@ -23,6 +23,8 @@ export interface CorrectedExercise {
   answer: string;
   verdict: Verdict;
   points?: { obtained: number; total: number };
+  /** What is right in the student's work: the steps, ideas and results to keep. */
+  strengths?: string;
   /** What is wrong and how it should have been done; the full correction. */
   feedback: string;
   /** The correct solution, step by step. */
@@ -296,6 +298,7 @@ export function validateResult(value: unknown): CorrectionResult {
       answer: str("answer", true)!,
       verdict,
       points: points ? { obtained: points.obtained as number, total: points.total as number } : undefined,
+      strengths: str("strengths"),
       feedback: str("feedback", true)!,
       solution: str("solution"),
       cause: str("cause"),

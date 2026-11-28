@@ -281,6 +281,8 @@ export interface CorrectedExercise {
   answer: string;
   verdict: Verdict;
   points?: { obtained: number; total: number };
+  /** What is right in the student's work. */
+  strengths?: string;
   feedback: string;
   solution?: string;
   cause?: string;

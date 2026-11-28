@@ -213,6 +213,12 @@ function Exercise({ e, level, photos, onPhoto }: { e: CorrectedExercise; level: 
           </section>
           {level >= 2 && (
             <>
+              {e.strengths && (
+                <section className="rounded-lg border border-ok/40 bg-ok-soft/40 p-3">
+                  <h3 className="text-[11px] uppercase tracking-wide mb-1 text-ok">Ce qui est juste</h3>
+                  <Markdown source={e.strengths} />
+                </section>
+              )}
               <section className={cx("rounded-lg border p-3", e.verdict === "correct" ? "border-ok/40 bg-ok-soft/40" : "border-bad/40 bg-bad-soft/40")}>
                 <h3 className={cx("text-[11px] uppercase tracking-wide mb-1", e.verdict === "correct" ? "text-ok" : "text-bad")}>{e.verdict === "correct" ? "Correction" : "Ce qui ne va pas, et comment faire"}</h3>
                 <Markdown source={e.feedback} />
