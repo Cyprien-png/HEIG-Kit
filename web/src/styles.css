@@ -203,6 +203,11 @@ body {
 .prose-kit svg {
   @apply max-w-full h-auto;
 }
+/* KaTeX draws √ and wide accents as a 400em-wide svg clipped by its span: shrinking it to the span made it vanish. */
+.prose-kit .katex svg {
+  max-width: none;
+  height: inherit;
+}
 /* A drawing (```svg): on paper, whatever the theme, so black strokes and currentColor both show. */
 .prose-kit figure.drawing {
   @apply my-2 mx-auto w-fit max-w-full rounded-lg border border-line bg-white p-2 text-[#1c1a17] overflow-x-auto;
