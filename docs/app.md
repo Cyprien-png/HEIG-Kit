@@ -145,12 +145,22 @@ fingers no longer draw, only scroll). Annotations are saved by page in the datab
 coordinates relative to the page, so they follow the zoom and the screen (`src/app/workcopies.ts`). A copy edited from
 two devices is protected by a revision number: the second device is told « Modifiée ailleurs » and reloads.
 
+« Sélection » (L) takes what a loop drawn around it mostly holds, or the annotation that is tapped: the frame is
+dragged to move it, pulled by a corner to resize it in proportion (strokes, thickness, size of the texts), and its
+buttons duplicate (Ctrl or ⌘ + D) or remove it (Suppr); Escape or a tap elsewhere leaves it. A selection belongs to one
+page and cannot be dragged out of it. The eraser shows a circle of its reach, drawn by the editor itself, the same in every browser.
+
+A mouse and a stylus are one cursor for the layer of a page (`web/src/components/AnnotLayer.tsx`): drivers, on macOS above
+all, can end a stroke under another pointer id than the one it began with, or never end it. An event of another mouse
+or stylus pointer therefore finishes the stroke in progress, and so do a lost capture and a window left; a page
+must never wait for an event that may not come.
+
 The tools have shortcuts, set with the gear of the toolbar (`web/src/lib/shortcuts.ts`, kept in the browser: a
 graphics tablet belongs to one computer). A shortcut is a key, alone or with modifiers, or a button of the stylus or
 of the mouse, recorded by pressing it; it either selects a tool or lends it while it is held, then gives the previous
 one back. By default the button of a stylus (the right button of a mouse) and its eraser end erase while they are
-held, the space bar lends the hand, and P, H, E, T, S, V select the pen, highlighter, eraser, text, shape and move
-tools. A held button only chooses the tool: nothing is erased until the pointer presses the page (the main button of
+held, the space bar lends the hand, and P, H, E, T, S, V, L select the pen, highlighter, eraser, text, shape, move
+and selection tools. A held button only chooses the tool: nothing is erased until the pointer presses the page (the main button of
 a mouse, the tip of a stylus). A button pressed or released while the tip stays on the page changes tool in the middle of the stroke: what was
 drawn is saved and the stroke goes on with the other tool. A stylus whose button the browser does not report is given
 a key in the driver of the tablet, and that key is bound « Tant que maintenu ».
