@@ -9,7 +9,10 @@ interface State {
   version: number;
 }
 
-type Action = { type: "commit"; page: number; ops: Op[] } | { type: "undo" } | { type: "redo" } | { type: "reset"; ops: Annotations } | { type: "clear"; page: number };
+/** The new annotations of a page, or what makes them from the ones it has now. */
+export type PageChange = Op[] | ((now: Op[]) => Op[]);
+
+type Action = { type: "commit"; page: number; change: PageChange } | { type: "undo" } | { type: "redo" } | { type: "reset"; ops: Annotations } | { type: "clear"; page: number };
 
 const HISTORY = 100;
 
@@ -22,8 +25,11 @@ function withPage(ops: Annotations, page: number, list: Op[]): Annotations {
 
 function reduce(state: State, action: Action): State {
   switch (action.type) {
-    case "commit":
-      return { ops: withPage(state.ops, action.page, action.ops), past: [...state.past, state.ops].slice(-HISTORY), future: [], version: state.version + 1 };
+    case "commit": {
+      const now = state.ops[String(action.page)] ?? [];
+      const list = typeof action.change === "function" ? action.change(now) : action.change;
+      return { ops: withPage(state.ops, action.page, list), past: [...state.past, state.ops].slice(-HISTORY), future: [], version: state.version + 1 };
+    }
     case "clear":
       return state.ops[String(action.page)] ? { ops: withPage(state.ops, action.page, []), past: [...state.past, state.ops].slice(-HISTORY), future: [], version: state.version + 1 } : state;
     case "undo": {
@@ -47,7 +53,7 @@ export function useAnnotations(initial: Annotations) {
     version: state.version,
     canUndo: state.past.length > 0,
     canRedo: state.future.length > 0,
-    commit: useCallback((page: number, ops: Op[]) => dispatch({ type: "commit", page, ops }), []),
+    commit: useCallback((page: number, change: PageChange) => dispatch({ type: "commit", page, change }), []),
     clearPage: useCallback((page: number) => dispatch({ type: "clear", page }), []),
     undo: useCallback(() => dispatch({ type: "undo" }), []),
     redo: useCallback(() => dispatch({ type: "redo" }), []),

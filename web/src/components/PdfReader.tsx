@@ -93,6 +93,13 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
   const [buttonHeld, setButtonHeld] = useState<Tool>();
   const [settings, setSettings] = useState(false);
   const holds = useRef<{ code: string; tool: Tool }[]>([]);
+  /** A tool chosen in the bar is the one that draws, whatever key was left held. */
+  const pickTool = (t: Tool) => {
+    holds.current = [];
+    setKeyHeld(undefined);
+    setButtonHeld(undefined);
+    setTool(t);
+  };
   /** The tool the pointers draw with; a button held on a pointer still goes over it, event by event. */
   const active = keyHeld ?? tool;
   const held = useCallback((buttons: number) => pointerTool(bindings, buttons), [bindings]);
@@ -190,6 +197,21 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
 
   // Touch: one finger scrolls (when it does not draw), two fingers pinch and pan. Mouse: drag to scroll with the hand tool.
   const touches = useRef(new Map<number, { x: number; y: number }>());
+  // A finger can come up where the reader does not hear it (its target left the page, a menu of the system): heard by
+  // the whole window, so that a finger that is gone never blocks the drawing.
+  useEffect(() => {
+    const gone = (e: PointerEvent) => {
+      touches.current.delete(e.pointerId);
+      if (touches.current.size < 2) pinch.current = undefined;
+      if (touches.current.size === 0) gesture.current.active = false;
+    };
+    window.addEventListener("pointerup", gone);
+    window.addEventListener("pointercancel", gone);
+    return () => {
+      window.removeEventListener("pointerup", gone);
+      window.removeEventListener("pointercancel", gone);
+    };
+  }, []);
   const pinch = useRef<{ dist: number; zoom: number; fx: number; fy: number; left: number; top: number } | undefined>(undefined);
   const pan = useRef<{ x: number; y: number; t: number; vx: number; vy: number } | undefined>(undefined);
   const inertia = useRef(0);
@@ -201,6 +223,10 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
     if (editing) setButtonHeld(e.type === "pointerleave" || e.type === "pointercancel" ? undefined : held(e.buttons));
   };
 
+  // The handlers of the layers come first: a gesture noted by mistake is over before they look at it.
+  const onPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "touch" || e.isPrimary) gesture.current.active = false;
+  };
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = scroller.current;
     if (!el) return;
@@ -208,6 +234,12 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
     watchButtons(e);
     const bound = editing ? held(e.buttons) : undefined;
     if (e.pointerType === "touch") {
+      // The first finger of a touch: any other one still noted is gone.
+      if (e.isPrimary) {
+        touches.current.clear();
+        pinch.current = undefined;
+        gesture.current.active = false;
+      }
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.current.size === 2) {
         const [a, b] = [...touches.current.values()];
@@ -360,6 +392,8 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
+      // While ⌘ is held, macOS never tells that another key came up.
+      if (e.key === "Meta" && holds.current.length > 0) release();
       if (!holds.current.some((h) => h.code === e.code)) return;
       // A held space bar must not also press the button that has the focus.
       e.preventDefault();
@@ -370,10 +404,12 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onBlur);
     };
   }, [overlay, onClose, zoomTo, edit, bindings, settings]);
 
@@ -424,7 +460,7 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
       {edit && (
         <Toolbar
           tool={buttonHeld ?? active}
-          setTool={setTool}
+          setTool={pickTool}
           bindings={bindings}
           openSettings={() => setSettings(true)}
           shape={shape}
@@ -443,6 +479,7 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
       <div
         ref={scroller}
         onScroll={onScroll}
+        onPointerDownCapture={onPointerDownCapture}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}

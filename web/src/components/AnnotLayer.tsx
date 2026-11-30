@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type MutableRefObje
 import { type Op, type ShapeKind, type Shape, type Stroke, type TextOp, HIGHLIGHT_WIDTH, TEXT_LINE, drawOps, hitOp, moveOp, simplify, textLines } from "../lib/annotations";
 import { type Snap, HOLD_MS, HOLD_SLOP, adjust, recognize } from "../lib/autoshape";
 import type { Tool } from "../lib/shortcuts";
+import type { PageChange } from "../lib/useAnnotations";
 
 export type { Tool };
 
@@ -33,7 +34,7 @@ interface Props {
   gesture: MutableRefObject<GestureState>;
   /** The tool of the buttons a pointer holds (the button of a stylus, its eraser end), when one is bound. */
   held: (buttons: number) => Tool | undefined;
-  commit: (page: number, ops: Op[]) => void;
+  commit: (page: number, change: PageChange) => void;
 }
 
 const ERASER_REACH = 12;
@@ -47,13 +48,15 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
   const pixelsH = Math.max(1, Math.round(cssH * dpr));
 
   const draft = useRef<Stroke | Shape | undefined>(undefined);
-  const erased = useRef(new Set<number>());
+  // By the annotation itself, not its place in the list, which changes under an eraser that goes on.
+  const erased = useRef(new Set<Op>());
   const moving = useRef<{ index: number; dx: number; dy: number } | undefined>(undefined);
   // What is being drawn, with the tool it started with: a button pressed or released on the way ends it and starts
   // the next one with the other tool.
-  const pointer = useRef<{ id: number; x: number; y: number; moved: boolean; tool: Tool } | undefined>(undefined);
-  /** A pointer whose buttons went down here: it may start drawing on a later move (see `track`). */
-  const armed = useRef<number | undefined>(undefined);
+  const pointer = useRef<{ id: number; touch: boolean; x: number; y: number; moved: boolean; tool: Tool } | undefined>(undefined);
+  /** The pointers seen over this page without pressing it, or that went down here: they may start drawing on a later
+   *  move (see `track`); one that arrives already pressing may not. */
+  const armed = useRef(new Set<number>());
   const frame = useRef(0);
   // Automatic shapes: where the pen last moved for good, the timer that runs while it stays there, and, once the
   // stroke became a shape, that shape with the place of the hold (the pointer then adjusts it).
@@ -80,7 +83,7 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
     ctx.clearRect(0, 0, el.width, el.height);
     const shown: Op[] = [];
     latest.current.ops.forEach((op, i) => {
-      if (erased.current.has(i) || latest.current.editingIndex === i) return;
+      if (erased.current.has(op) || latest.current.editingIndex === i) return;
       shown.push(moving.current?.index === i ? moveOp(op, moving.current.dx, moving.current.dy) : op);
     });
     if (draft.current) shown.push(draft.current);
@@ -141,7 +144,7 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
     return -1;
   };
   const eraseAt = (x: number, y: number) => {
-    for (let i = 0; i < ops.length; i++) if (!erased.current.has(i) && hitOp(ops[i], x, y, cssW, cssH, ERASER_REACH)) erased.current.add(i);
+    for (const op of latest.current.ops) if (!erased.current.has(op) && hitOp(op, x, y, cssW, cssH, ERASER_REACH)) erased.current.add(op);
   };
 
   const begin = (e: ReactPointerEvent<HTMLCanvasElement>, tool: Tool) => {
@@ -151,7 +154,7 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
       // A pointer the browser no longer follows: it draws without the capture.
     }
     const [x, y] = at(e);
-    pointer.current = { id: e.pointerId, x, y, moved: false, tool };
+    pointer.current = { id: e.pointerId, touch: e.pointerType === "touch", x, y, moved: false, tool };
     if (tool === "pen" || tool === "hl") draft.current = { t: tool, c: style.color, w: tool === "hl" ? HIGHLIGHT_WIDTH : style.width, p: [x, y] };
     if (tool === "pen" && style.autoShape) waitAt(x, y);
     if (tool === "shape") draft.current = { t: style.shape, c: style.color, w: style.width, a: [x, y], b: [x, y] };
@@ -194,10 +197,10 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
   };
 
   /** Ends what is being drawn and saves it. */
-  const end = (e: ReactPointerEvent<HTMLCanvasElement>, p: NonNullable<typeof pointer.current>) => {
+  const end = (p: NonNullable<typeof pointer.current>) => {
     const d = draft.current;
     const tool = p.tool;
-    const wasErased = [...erased.current];
+    const wasErased = erased.current;
     const m = moving.current;
     const moved = p.moved;
     still();
@@ -207,15 +210,15 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
     erased.current = new Set();
     moving.current = undefined;
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      canvas.current?.releasePointerCapture(p.id);
     } catch {
       // Already released with the last button.
     }
-    if (d && (d.t === "pen" || d.t === "hl")) commit(page, [...ops, { ...d, p: simplify(d.p, cssW, cssH) }]);
+    if (d && (d.t === "pen" || d.t === "hl")) commit(page, (now) => [...now, { ...d, p: simplify(d.p, cssW, cssH) }]);
     else if (d) {
       const s = d as Shape;
-      if (Math.hypot((s.b[0] - s.a[0]) * cssW, (s.b[1] - s.a[1]) * cssH) > MIN_DRAG) commit(page, [...ops, { ...s, a: [round(s.a[0]), round(s.a[1])], b: [round(s.b[0]), round(s.b[1])] }]);
-    } else if (tool === "erase" && wasErased.length > 0) commit(page, ops.filter((_, i) => !wasErased.includes(i)));
+      if (Math.hypot((s.b[0] - s.a[0]) * cssW, (s.b[1] - s.a[1]) * cssH) > MIN_DRAG) commit(page, (now) => [...now, { ...s, a: [round(s.a[0]), round(s.a[1])], b: [round(s.b[0]), round(s.b[1])] }]);
+    } else if (tool === "erase" && wasErased.size > 0) commit(page, (now) => now.filter((op) => !wasErased.has(op)));
     else if (tool === "move" && m && moved) commit(page, ops.map((op, i) => (i === m.index ? moveOp(op, m.dx, m.dy) : op)));
     else if (tool === "text" && !moved) {
       const index = topHit(p.x, p.y, 6);
@@ -255,11 +258,20 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
       begin(e, tool);
       return;
     }
-    if (p.id !== e.pointerId) return;
+    if (p.id !== e.pointerId) {
+      // Two fingers are two pointers. A mouse and a stylus are the same cursor: a tablet can change the pointer it
+      // speaks for in the middle of a stroke (a stylus lifted too fast or turned over, its button sent as a mouse, on
+      // macOS above all), and the end of the first one never comes. Waiting for it would leave the page deaf for good.
+      const gone = !e.currentTarget.hasPointerCapture(p.id);
+      if ((p.touch || e.pointerType === "touch") && !(gone && e.type === "pointerdown")) return;
+      end(p);
+      if (on && !gesture.current.active && !(e.pointerType === "touch" && gesture.current.penSeen)) begin(e, tool);
+      return;
+    }
     if (gesture.current.active) return reset();
-    if (!on) return end(e, p);
+    if (!on) return end(p);
     if (tool !== p.tool) {
-      end(e, p);
+      end(p);
       begin(e, tool);
       return;
     }
@@ -268,24 +280,46 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
 
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === "pen") gesture.current.penSeen = true;
-    armed.current = e.pointerId;
+    armed.current.add(e.pointerId);
     track(e);
   };
 
   const move = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    // Without a stroke, only a pointer whose buttons went down here may start one: not a drag that began elsewhere.
-    if (!pointer.current && armed.current !== e.pointerId) return;
-    if (!pointer.current && e.buttons === 0) {
-      armed.current = undefined;
-      return;
-    }
-    track(e);
+    // Without a stroke, only a pointer that came here without pressing may start one: not a drag that began elsewhere.
+    // A press can arrive as a move: when the browser thinks a button of the stylus is still down.
+    if (e.buttons === 0 && e.pressure === 0) armed.current.add(e.pointerId);
+    if (pointer.current || armed.current.has(e.pointerId)) track(e);
   };
 
   const up = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (armed.current === e.pointerId) armed.current = undefined;
+    if (e.pointerType === "touch") armed.current.delete(e.pointerId);
     track(e);
   };
+
+  /** The browser takes the pointer away: what a finger drew was a gesture, what a stylus or a mouse drew is kept. */
+  const lost = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const p = pointer.current;
+    if (p?.id === e.pointerId) {
+      if (p.touch) reset();
+      else end(p);
+    }
+  };
+
+  // Another window, another tab, a menu of the system: the end of the stroke may never be told.
+  const endRef = useRef(end);
+  endRef.current = end;
+  useEffect(() => {
+    const stop = () => {
+      if (pointer.current) endRef.current(pointer.current);
+    };
+    const onHide = () => document.visibilityState === "hidden" && stop();
+    window.addEventListener("blur", stop);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("blur", stop);
+      document.removeEventListener("visibilitychange", onHide);
+    };
+  }, []);
 
   /** Saves the text of a session and closes its field; the new operations when something changed. */
   function finishText(session: TextSession, value: string): Op[] | undefined {
@@ -317,10 +351,14 @@ export const AnnotLayer = memo(function AnnotLayer({ page, cssW, cssH, ops, styl
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
-        onPointerCancel={() => {
-          armed.current = undefined;
-          reset();
+        onPointerCancel={(e) => {
+          armed.current.delete(e.pointerId);
+          lost(e);
         }}
+        onLostPointerCapture={lost}
+        onPointerLeave={(e) => {
+          armed.current.delete(e.pointerId);
+              }}
         data-annot-layer
         className="absolute inset-0 h-full w-full"
         // With the hand tool the cursor is the reader's.
