@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { CourseChip } from "../components/CourseChip";
 import { Markdown } from "../components/Markdown";
-import { PdfReader } from "../components/PdfReader";
+import { PdfReader } from "../lib/pdf";
 import { Badge, Button, Card, ErrorBox, Input, Loading, PageHeader, Segmented } from "../components/ui";
 import { useApi } from "../lib/api";
 import type { DocumentText } from "../lib/types";
@@ -72,7 +72,7 @@ export function DocumentView() {
         }
       />
       {viewMode === "pdf" ? (
-        <PdfReader url={fileUrl} title={d.title} downloadUrl={fileUrl} initialPage={page} />
+        <PdfReader source={fileUrl} title={d.title} downloadUrl={fileUrl} initialPage={page} />
       ) : (
         <div className="space-y-3">
           <div className="flex items-center gap-2">

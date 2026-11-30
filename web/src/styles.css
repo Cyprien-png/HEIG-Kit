@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+/* The classes of the PDF editor, a library: drawn with the colours of this application. */
+@source "../node_modules/tiny-editor/dist-lib/tiny-editor.js";
 
 /* Design tokens: a warm neutral scale with the red of the logo as accent, defined for light and dark, exposed to Tailwind below. */
 :root {

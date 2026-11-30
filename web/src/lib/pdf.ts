@@ -1,51 +1,24 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
-import { drawOps, type Op } from "./annotations";
+/**
+ * The PDF reader and editor: the tiny-editor library (github.com/Cyprien-png/tiny-editor), set up for this application.
+ * Everything of it is imported from here, so that it is always configured before a PDF opens. Its styles are not
+ * loaded: Tailwind reads its classes and draws them with the colours of this application (styles.css).
+ */
+import { configurePdf } from "tiny-editor";
+import workerSrc from "tiny-editor/pdfjs/pdf.worker.min.mjs?url";
 
-let library: Promise<typeof import("pdfjs-dist")> | undefined;
+// Absolute: pdf.js fetches these files from its worker. Published by vite.config.ts.
+configurePdf({ workerSrc, assetsUrl: new URL("/pdfjs/", window.location.origin).href });
 
-/** pdf.js, loaded the first time a PDF is opened (it is large), with its worker. */
-export function pdfjs(): Promise<typeof import("pdfjs-dist")> {
-  library ??= (async () => {
-    const [lib, worker] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
-    lib.GlobalWorkerOptions.workerSrc = worker.default;
-    return lib;
-  })();
-  return library;
+// The settings of the editor when its code was in this application: taken over once.
+for (const name of ["shortcuts", "autoshape"]) {
+  try {
+    const old = localStorage.getItem(`heig-pdf-${name}`);
+    if (old === null) continue;
+    if (localStorage.getItem(`tiny-editor-${name}`) === null) localStorage.setItem(`tiny-editor-${name}`, old);
+    localStorage.removeItem(`heig-pdf-${name}`);
+  } catch {
+    // No storage: the settings start from the defaults.
+  }
 }
 
-/** Opens a PDF from its bytes (the buffer is copied: pdf.js takes ownership of what it receives). */
-export async function openPdf(bytes: ArrayBuffer): Promise<PDFDocumentProxy> {
-  const lib = await pdfjs();
-  return lib.getDocument({
-    data: new Uint8Array(bytes.slice(0)),
-    cMapUrl: "/pdfjs/cmaps/",
-    cMapPacked: true,
-    standardFontDataUrl: "/pdfjs/standard_fonts/",
-    wasmUrl: "/pdfjs/wasm/",
-    iccUrl: "/pdfjs/iccs/",
-  }).promise;
-}
-
-/** Pixels above which a canvas is refused or very slow on phones. */
-export const MAX_CANVAS_PIXELS = 12_000_000;
-
-/** A page with its annotations as a JPEG, `width` pixels wide: what is sent for correction. */
-export async function renderPageImage(pdf: PDFDocumentProxy, pageNumber: number, ops: Op[], width = 1700): Promise<Blob> {
-  const page = await pdf.getPage(pageNumber);
-  const base = page.getViewport({ scale: 1 });
-  let scale = width / base.width;
-  if (base.width * scale * base.height * scale > MAX_CANVAS_PIXELS) scale = Math.sqrt(MAX_CANVAS_PIXELS / (base.width * base.height));
-  const viewport = page.getViewport({ scale });
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas indisponible");
-  await page.render({ canvas, canvasContext: ctx, viewport, background: "#ffffff" }).promise;
-  drawOps(ctx, ops, canvas.width, canvas.height);
-  page.cleanup();
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
-  canvas.width = canvas.height = 0;
-  if (!blob) throw new Error("Impossible de produire l'image de la page");
-  return blob;
-}
+export { type Annotations, type PdfInfo, PdfReader, countAnnotated, renderPageImage, useAnnotations } from "tiny-editor";

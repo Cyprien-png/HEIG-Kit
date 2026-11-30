@@ -364,7 +364,7 @@ export interface Workcopy {
   createdAt: string;
   updatedAt: string;
   annotatedPages: number;
-  annotations?: Record<string, import("./annotations").Op[]>;
+  annotations?: import("./pdf").Annotations;
 }
 
 // Past exams (mirrors src/app/pastexams.ts)
