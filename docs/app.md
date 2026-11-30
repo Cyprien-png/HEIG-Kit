@@ -134,7 +134,7 @@ years, then the tests, each with its files, and tracks the student's own attempt
 ## PDF reader and work copies (« Copies »)
 
 Every PDF of the application (library, mock exams, past exams, course documents) opens in the same reader
-(`web/src/components/PdfReader.tsx`, pdf.js rendered on canvases): pages at the width of the window, so nothing
+(the [tiny-editor](https://github.com/Cyprien-png/tiny-editor) library, set up in `web/src/lib/pdf.ts`; pdf.js rendered on canvases): pages at the width of the window, so nothing
 overflows on a phone; zoom with the buttons, Ctrl or ⌘ + wheel, or two fingers; one finger scrolls; page number and
 previous/next; full screen. A PDF opened from a list covers the whole window instead of a small pop-up.
 
@@ -150,12 +150,12 @@ dragged to move it, pulled by a corner to resize it in proportion (strokes, thic
 buttons duplicate (Ctrl or ⌘ + D) or remove it (Suppr); Escape or a tap elsewhere leaves it. A selection belongs to one
 page and cannot be dragged out of it. The eraser shows a circle of its reach, drawn by the editor itself, the same in every browser.
 
-A mouse and a stylus are one cursor for the layer of a page (`web/src/components/AnnotLayer.tsx`): drivers, on macOS above
+A mouse and a stylus are one cursor for the layer of a page (`AnnotLayer.tsx` of the library): drivers, on macOS above
 all, can end a stroke under another pointer id than the one it began with, or never end it. An event of another mouse
 or stylus pointer therefore finishes the stroke in progress, and so do a lost capture and a window left; a page
 must never wait for an event that may not come.
 
-The tools have shortcuts, set with the gear of the toolbar (`web/src/lib/shortcuts.ts`, kept in the browser: a
+The tools have shortcuts, set with the gear of the toolbar (`shortcuts.ts` of the library, kept in the browser: a
 graphics tablet belongs to one computer). A shortcut is a key, alone or with modifiers, or a button of the stylus or
 of the mouse, recorded by pressing it; it either selects a tool or lends it while it is held, then gives the previous
 one back. By default the button of a stylus (the right button of a mouse) and its eraser end erase while they are
@@ -165,7 +165,7 @@ a mouse, the tip of a stylus). A button pressed or released while the tip stays 
 drawn is saved and the stroke goes on with the other tool. A stylus whose button the browser does not report is given
 a key in the driver of the tablet, and that key is bound « Tant que maintenu ».
 
-The same settings hold « Formes automatiques » (`web/src/lib/autoshape.ts`, off by default, kept in the browser): a pen
+The same settings hold « Formes automatiques » (`autoshape.ts` of the library, off by default, kept in the browser): a pen
 stroke whose tip then stays still for half a second becomes the shape it looks like, a straight line, a circle or an
 ellipse, or a rectangle; without lifting, sliding moves the end of the line or resizes the shape around its centre, and
 lifting saves it as an ordinary shape. A stroke that looks like none of them stays as drawn.
@@ -174,7 +174,11 @@ lifting saves it as an ordinary shape. A stroke that looks like none of them sta
 (state `received`, linked to the mock exam or past exam, with the choice of counting it in the profile or not) and
 sends it: the agent then corrects it like photographed work (`heig:correct`). Routes: `/api/workcopies` (list, create,
 `PUT …/source`, `GET …/source`, `PATCH` with `rev`, `DELETE`). The reader loads fonts and decoders from `/pdfjs/`
-(copied from pdfjs-dist at build time, see `web/vite.config.ts`).
+(copied from the library at build time, see `web/vite.config.ts`).
+
+The editor is changed in tiny-editor, not here: release it there (a `v*` tag), then point `tiny-editor` of
+`web/package.json` to the new release (`cd web && npm install <address of the .tgz>`). The annotations it makes must stay
+within what `src/app/workcopies.ts` accepts.
 
 ## Flashcards
 
