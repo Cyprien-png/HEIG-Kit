@@ -521,6 +521,15 @@ export function PdfReader({ url, title, overlay, onClose, downloadUrl, actions, 
 
 const EMPTY: Op[] = [];
 
+function LassoIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" className="h-5 w-5" aria-hidden>
+      <ellipse cx="12" cy="10" rx="9" ry="6.5" strokeDasharray="3.2 2.6" />
+      <path d="M7 15.5c-1.6 1.2-1 3.4.8 3.4 1.6 0 2 1.2 1.2 2.6" />
+    </svg>
+  );
+}
+
 function PageInput({ current, total, onGo }: { current: number; total: number; onGo: (n: number) => void }) {
   const [value, setValue] = useState<string>();
   return (
@@ -643,6 +652,7 @@ function Toolbar({ tool, setTool, shape, setShape, color, setColor, stroke, setS
       {toolButton("shape", "Forme", SHAPES.find((s) => s.kind === shape)?.glyph)}
       {toolButton("erase", "Gomme", <BackspaceIcon className="h-5 w-5" />)}
       {toolButton("move", "Déplacer", "✥")}
+      {toolButton("select", "Sélection", <LassoIcon />)}
       {sep}
       {tool === "shape" && (
         <>

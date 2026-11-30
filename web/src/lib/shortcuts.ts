@@ -4,7 +4,7 @@
  * Kept in the browser: a graphics tablet belongs to one computer, not to the account.
  */
 
-export type Tool = "hand" | "pen" | "hl" | "erase" | "text" | "shape" | "move";
+export type Tool = "hand" | "pen" | "hl" | "erase" | "text" | "shape" | "move" | "select";
 
 export const TOOLS: { id: Tool; label: string }[] = [
   { id: "hand", label: "Main" },
@@ -14,6 +14,7 @@ export const TOOLS: { id: Tool; label: string }[] = [
   { id: "shape", label: "Forme" },
   { id: "erase", label: "Gomme" },
   { id: "move", label: "Déplacer" },
+  { id: "select", label: "Sélection" },
 ];
 
 /** The buttons a pointer can hold besides the one that draws, as bits of `PointerEvent.buttons`. */
@@ -99,6 +100,7 @@ export const DEFAULT_BINDINGS: Binding[] = [
   { trigger: key("KeyT", "T"), tool: "text", mode: "switch" },
   { trigger: key("KeyS", "S"), tool: "shape", mode: "switch" },
   { trigger: key("KeyV", "V"), tool: "move", mode: "switch" },
+  { trigger: key("KeyL", "L"), tool: "select", mode: "switch" },
 ];
 
 /** The trigger a pressed key stands for: a modifier alone, or a key with the modifiers held. */

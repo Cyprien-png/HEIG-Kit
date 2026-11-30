@@ -140,6 +140,105 @@ export function moveOp(op: Op, dx: number, dy: number): Op {
   return { ...op, a: [round(op.a[0] + dx), round(op.a[1] + dy)], b: [round(op.b[0] + dx), round(op.b[1] + dy)] };
 }
 
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The box an annotation takes on a page of height/width `aspect`, the thickness of its line included. */
+export function opBox(op: Op, aspect: number): Box {
+  if (isText(op)) {
+    const b = textBox(op, aspect);
+    return { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h };
+  }
+  const p = isStroke(op) ? op.p : [...op.a, ...op.b];
+  const box: Box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (let i = 0; i < p.length; i += 2) {
+    box.x0 = Math.min(box.x0, p[i]);
+    box.x1 = Math.max(box.x1, p[i]);
+    box.y0 = Math.min(box.y0, p[i + 1]);
+    box.y1 = Math.max(box.y1, p[i + 1]);
+  }
+  const half = op.w / 2;
+  return { x0: box.x0 - half, y0: box.y0 - half / aspect, x1: box.x1 + half, y1: box.y1 + half / aspect };
+}
+
+/** The box around several annotations. */
+export function boxOf(ops: Op[], aspect: number): Box | undefined {
+  return ops.map((op) => opBox(op, aspect)).reduce<Box | undefined>((all, b) => (all ? { x0: Math.min(all.x0, b.x0), y0: Math.min(all.y0, b.y0), x1: Math.max(all.x1, b.x1), y1: Math.max(all.y1, b.y1) } : b), undefined);
+}
+
+/** A move that keeps the box on the page (what is already outside may only come back). */
+export function clampMove(box: Box, dx: number, dy: number): [number, number] {
+  const keep = (d: number, lo: number, hi: number) => Math.min(Math.max(d, Math.min(0, -lo)), Math.max(0, 1 - hi));
+  return [keep(dx, box.x0, box.x1), keep(dy, box.y0, box.y1)];
+}
+
+/** A scale around (ax, ay) that keeps the box on the page, and neither vanishing nor huge. */
+export function clampScale(box: Box, ax: number, ay: number, k: number): number {
+  let max = 20;
+  const limit = (edge: number, anchor: number) => {
+    const d = edge - anchor;
+    if (d > 1e-6) max = Math.min(max, (1 - anchor) / d);
+    else if (d < -1e-6) max = Math.min(max, anchor / -d);
+  };
+  limit(box.x0, ax);
+  limit(box.x1, ax);
+  limit(box.y0, ay);
+  limit(box.y1, ay);
+  return Math.max(0.1, Math.min(k, Math.max(1, max)));
+}
+
+const bound = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+/** The annotation scaled around (ax, ay): its place, its size and the thickness of its line or the size of its text. */
+export function scaleOp(op: Op, ax: number, ay: number, k: number): Op {
+  const x = (n: number) => round(ax + (n - ax) * k);
+  const y = (n: number) => round(ay + (n - ay) * k);
+  // Within what the server accepts (src/app/workcopies.ts).
+  if (isText(op)) return { ...op, x: x(op.x), y: y(op.y), s: bound(op.s * k, 0.004, 0.2) };
+  const w = bound(op.w * k, 0.0004, 0.2);
+  if (isStroke(op)) return { ...op, w, p: op.p.map((n, i) => (i % 2 === 0 ? x(n) : y(n))) };
+  return { ...op, w, a: [x(op.a[0]), y(op.a[1])], b: [x(op.b[0]), y(op.b[1])] };
+}
+
+function inPolygon(x: number, y: number, poly: number[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+    const [xi, yi, xj, yj] = [poly[i], poly[i + 1], poly[j], poly[j + 1]];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Points spread along the annotation: a long straight segment only keeps its two ends. */
+function samples(op: Op, aspect: number): number[] {
+  let p: number[];
+  if (isStroke(op)) p = op.p;
+  else {
+    const b = opBox(op, aspect);
+    if (isText(op) || op.t === "rect") p = [b.x0, b.y0, b.x1, b.y0, b.x1, b.y1, b.x0, b.y1, b.x0, b.y0];
+    else if (op.t === "ellipse") p = Array.from({ length: 17 }, (_, i) => [(b.x0 + b.x1) / 2 + ((b.x1 - b.x0) / 2) * Math.cos((i * Math.PI) / 8), (b.y0 + b.y1) / 2 + ((b.y1 - b.y0) / 2) * Math.sin((i * Math.PI) / 8)]).flat();
+    else p = [...op.a, ...op.b];
+  }
+  const out = p.slice(0, 2);
+  for (let i = 2; i < p.length; i += 2) {
+    const n = Math.max(1, Math.ceil(Math.hypot(p[i] - p[i - 2], (p[i + 1] - p[i - 1]) * aspect) / 0.01));
+    for (let s = 1; s <= n; s++) out.push(p[i - 2] + ((p[i] - p[i - 2]) * s) / n, p[i - 1] + ((p[i + 1] - p[i - 1]) * s) / n);
+  }
+  return out;
+}
+
+/** Whether the loop drawn around (a flat list of points) holds most of the annotation. */
+export function inLasso(op: Op, loop: number[], aspect: number): boolean {
+  const p = samples(op, aspect);
+  let inside = 0;
+  for (let i = 0; i < p.length; i += 2) if (inPolygon(p[i], p[i + 1], loop)) inside++;
+  return inside * 2 > p.length / 2;
+}
+
 /** Ramer–Douglas–Peucker on a flat list of points, then rounded: a stroke of a few hundred samples keeps its shape in a few dozen points. */
 export function simplify(points: number[], W: number, H: number, tolPx = 0.35): number[] {
   const n = points.length / 2;
