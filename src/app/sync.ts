@@ -3,6 +3,7 @@
  * every run in `sync_runs` for the status page. One sync at a time: GAPS and Cyberlearn share an account's saved edu-ID
  * session, and the school's servers are not asked by several accounts at once.
  */
+import { gradeNotice, newGrades } from "./gradenotice.js";
 import { notify } from "./notify.js";
 import { existsSync, statSync } from "node:fs";
 import { MfaRequiredError } from "../auth/eduid.js";
@@ -10,7 +11,7 @@ import { CampusLocked } from "../campus.js";
 import { type Identity, LOCAL_OWNER, currentIdentity, runAs } from "../identity.js";
 import { findCourse } from "../courses.js";
 import type { Course, Deadline } from "../cyberlearn/client.js";
-import { fetchContinuousGrades, fetchTranscript } from "../gaps/grades.js";
+import { type CourseGrades, fetchContinuousGrades, fetchTranscript } from "../gaps/grades.js";
 import { fetchStudentRecord } from "../gaps/student.js";
 import type { Lesson } from "../gaps/client.js";
 import type { Db } from "../rag/db.js";
@@ -223,7 +224,12 @@ export class Syncer {
     const lessons = await gaps.fetchSchedule();
     const schedule = await saveSnapshot(this.db, "schedule", lessons);
     const calendar = await this.scheduleEvents(lessons);
-    const grades = await saveSnapshot(this.db, "grades", await fetchContinuousGrades(gaps));
+    const previous = await latestSnapshot<CourseGrades[]>(this.db, "grades");
+    const continuous = await fetchContinuousGrades(gaps);
+    const grades = await saveSnapshot(this.db, "grades", continuous);
+    // A grade GAPS did not show at the last sync. The very first sync of an account knows nothing yet: it announces nothing.
+    const fresh = previous && grades.changed ? newGrades(previous.data, continuous) : [];
+    if (fresh.length > 0) notify(currentIdentity()?.id, gradeNotice(fresh));
     const transcript = await saveSnapshot(this.db, "transcript", await fetchTranscript(gaps));
     const record = await fetchStudentRecord(gaps);
     const plan = await saveSnapshot(this.db, "plan", record.plan);

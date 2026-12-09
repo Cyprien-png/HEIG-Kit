@@ -25,8 +25,11 @@ One switch each, kept by the server for your whole account (all your devices):
 | Document ou vidéo prêt | A document (Markdown, PDF, Word, HTML) or a video you asked for finished rendering, or failed |
 | Correction terminée | The correction of work you photographed is ready |
 | Cours mis à jour | An administrator's ingestion, or the course repositories, brought new or changed course material |
+| Nouvelle note | The hourly GAPS sync found a continuous assessment grade that was not there before, or a grade that changed. The message says the course, the assessment, the grade and the class average |
 
-A tap opens the page concerned: the file in the library, the correction, the courses.
+A tap opens the page concerned: the file in the library, the correction, the courses, the grades.
+
+The first sync of an account only learns its grades and announces none: the grades already there are not news.
 
 ## How it works
 
@@ -36,7 +39,7 @@ This is Web Push, the standard of the browsers (`src/webpush.ts`):
   Microsoft) and gives it to the server, which keeps it in `push_subscriptions`. The server only ever calls these
   push services, never an address a client hands it.
 - Each message is encrypted for the device alone (RFC 8291): the push service carries it without being able to read
-  it. It holds a title, a short text (the name of the document, the course and title of the correction) and a page.
+  it. It holds a title, a short text (the name of the document, the course and title of the correction, a new grade) and a page.
 - The server proves who it is with a key derived from `HEIG_JWT_SECRET` (VAPID, RFC 8292): nothing to configure.
   Changing that secret makes the devices subscribe again at their next visit. `HEIG_PUSH_CONTACT`
   (`mailto:you@example.org`) names who a push service may contact about the server; by default its public address.

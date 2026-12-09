@@ -3,8 +3,8 @@
  * `notify`; only a shared server delivers anything (src/server/push.ts), to the devices on which the account turned
  * notifications on and for the kinds it kept. Elsewhere this does nothing.
  */
-export type NoticeKind = "document" | "correction" | "courses";
-export const NOTICE_KINDS: NoticeKind[] = ["document", "correction", "courses"];
+export type NoticeKind = "document" | "correction" | "courses" | "grades";
+export const NOTICE_KINDS: NoticeKind[] = ["document", "correction", "courses", "grades"];
 
 export interface Notice {
   kind: NoticeKind;

@@ -12,9 +12,9 @@ export type NoticePrefs = Record<NoticeKind, boolean>;
 export const MAX_DEVICES = 10;
 
 export async function getNoticePrefs(db: Db, userId: number): Promise<NoticePrefs> {
-  const { rows } = await db.system.query("SELECT document, correction, courses FROM notification_prefs WHERE user_id = $1", [userId]);
+  const { rows } = await db.system.query("SELECT document, correction, courses, grades FROM notification_prefs WHERE user_id = $1", [userId]);
   const row = rows[0] as Partial<NoticePrefs> | undefined;
-  return { document: row?.document ?? true, correction: row?.correction ?? true, courses: row?.courses ?? true };
+  return { document: row?.document ?? true, correction: row?.correction ?? true, courses: row?.courses ?? true, grades: row?.grades ?? true };
 }
 
 /** Changes the kinds named in `patch`; anything else in it is refused. */
@@ -25,9 +25,9 @@ export async function setNoticePrefs(db: Db, userId: number, patch: Record<strin
   }
   const next = { ...(await getNoticePrefs(db, userId)), ...(patch as Partial<NoticePrefs>) };
   await db.system.query(
-    `INSERT INTO notification_prefs (user_id, document, correction, courses) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (user_id) DO UPDATE SET document = EXCLUDED.document, correction = EXCLUDED.correction, courses = EXCLUDED.courses`,
-    [userId, next.document, next.correction, next.courses],
+    `INSERT INTO notification_prefs (user_id, document, correction, courses, grades) VALUES ($1, $2, $3, $4, $5)
+     ON CONFLICT (user_id) DO UPDATE SET document = EXCLUDED.document, correction = EXCLUDED.correction, courses = EXCLUDED.courses, grades = EXCLUDED.grades`,
+    [userId, next.document, next.correction, next.courses, next.grades],
   );
   return next;
 }

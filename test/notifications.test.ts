@@ -152,7 +152,7 @@ test("each account chooses its notifications, and the server follows", { skip: N
 
   // Nothing is on until a device asks for it; every kind is wanted by default.
   const start = await asLea("GET", "/api/notifications");
-  assert.deepEqual([start.status, start.body.kinds, start.body.devices], [200, { document: true, correction: true, courses: true }, 0]);
+  assert.deepEqual([start.status, start.body.kinds, start.body.devices], [200, { document: true, correction: true, courses: true, grades: true }, 0]);
   assert.equal(start.body.publicKey, app.pusher.publicKey);
   notify(lea.user.id, { kind: "document", title: "t", body: "b" });
   await settle();
@@ -193,7 +193,7 @@ test("each account chooses its notifications, and the server follows", { skip: N
   // She no longer wants corrections: the server keeps quiet about them, on every device, and still tells the rest.
   assert.equal((await asLea("PUT", "/api/notifications", { correction: "non" })).status, 400);
   assert.equal((await asLea("PUT", "/api/notifications", { tout: true })).status, 400);
-  assert.deepEqual((await asLea("PUT", "/api/notifications", { correction: false })).body.kinds, { document: true, correction: false, courses: true });
+  assert.deepEqual((await asLea("PUT", "/api/notifications", { correction: false })).body.kinds, { document: true, correction: false, courses: true, grades: true });
   await runAs({ id: lea.user.id, role: "student" }, async () => submitResult(db!, (await createCorrection(db!, { title: "Série 4" })).id, result));
   await settle();
   assert.equal(pushed.length, 0);

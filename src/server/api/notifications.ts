@@ -17,7 +17,7 @@ export function registerNotificationRoutes(router: Router, app: App): void {
 
   router.get("/api/notifications", async ({ principal }) => describe(userOf(principal)), BROWSER);
 
-  /** `{ document?, correction?, courses? }`: the kinds the account wants, on all its devices. */
+  /** `{ document?, correction?, courses?, grades? }`: the kinds the account wants, on all its devices. */
   router.put(
     "/api/notifications",
     async ({ req, principal }) => {

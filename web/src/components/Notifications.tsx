@@ -7,6 +7,7 @@ import { Button, cx } from "./ui";
 const KINDS: { kind: keyof NotificationSettings["kinds"]; label: string; hint: string }[] = [
   { kind: "document", label: "Document ou vidéo prêt", hint: "La génération d'un document (Markdown, PDF) ou d'une vidéo que vous avez demandée est terminée." },
   { kind: "correction", label: "Correction terminée", hint: "La correction d'un exercice ou d'un test que vous avez photographié est prête." },
+  { kind: "grades", label: "Nouvelle note", hint: "Une note de contrôle continu est apparue dans GAPS (vérifié toutes les heures)." },
   { kind: "courses", label: "Cours mis à jour", hint: "De nouveaux supports de cours ont été ajoutés par un administrateur." },
 ];
 

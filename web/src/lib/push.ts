@@ -8,7 +8,7 @@ import { api } from "./api";
 export interface NotificationSettings {
   /** The key of the server a browser subscribes with (base64url). */
   publicKey: string;
-  kinds: { document: boolean; correction: boolean; courses: boolean };
+  kinds: { document: boolean; correction: boolean; courses: boolean; grades: boolean };
   /** Devices of the account with notifications on. */
   devices: number;
 }
