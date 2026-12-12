@@ -4,6 +4,7 @@
  */
 import { type Authorship, authorColumns, authorship, requireAdminToDelete, requireEditable } from "./sharing.js";
 import type { Db } from "../rag/db.js";
+import { recordActivity, releaseEvidence } from "./revisiontrack.js";
 import { type Existing, type ReuseClaim, requireNew } from "./reuse.js";
 
 export interface Deck extends Authorship {
@@ -329,12 +330,25 @@ export async function getStudySession(db: Db, id: number): Promise<StudySession 
  */
 export async function openStudySession(db: Db, deckId: number | undefined, options: { shuffle?: boolean; limit?: number; discard?: boolean } = {}): Promise<{ session: StudySession; resumed: boolean }> {
   const current = await currentStudySession(db, deckId);
-  if (current && !options.discard) return { session: current, resumed: true };
+  if (current && !options.discard) {
+    await trackSession(db, current);
+    return { session: current, resumed: true };
+  }
   if (current) await deleteStudySession(db, current.id);
   const queue = await studyQueue(db, deckId, options.limit ?? 50);
   const ids = queue.map((c) => c.id);
   const { rows } = await db.query("INSERT INTO study_sessions (deck_id, card_order, shuffled) VALUES ($1, $2, $3) RETURNING *", [deckId ?? null, options.shuffle ? shuffleIds(ids) : ids, options.shuffle ?? false]);
-  return { session: await sessionFromRow(db, rows[0]), resumed: false };
+  const session = await sessionFromRow(db, rows[0]);
+  await trackSession(db, session);
+  return { session, resumed: false };
+}
+
+/** A session of a deck moves the revision plan: under way, then done once closed or once every card has its answer. */
+async function trackSession(db: Db, session: StudySession | undefined): Promise<StudySession | undefined> {
+  if (!session?.deckId || session.slots.length === 0) return session;
+  const done = session.answered > 0 && (session.finishedAt !== undefined || session.answered === session.slots.length);
+  await recordActivity(db, { state: done ? "done" : "in_progress", refs: [`deck:${session.deckId}`], evidence: `session:${session.id}` });
+  return session;
 }
 
 /**
@@ -358,7 +372,7 @@ export async function answerStudySession(db: Db, id: number, slot: number, grade
   const pendingLater = order.slice(slot + 1).includes(cardId);
   const next = grade === 0 && !pendingLater ? [...order, cardId] : order;
   await db.query("UPDATE study_sessions SET card_order = $2, position = $3, updated_at = now() WHERE id = $1", [id, next, Math.min(slot + 1, next.length - 1)]);
-  return getStudySession(db, id);
+  return trackSession(db, await getStudySession(db, id));
 }
 
 /** Remembers where the student is (navigating back and forth), or closes the session. */
@@ -367,9 +381,12 @@ export async function updateStudySession(db: Db, id: number, patch: { position?:
     `UPDATE study_sessions SET position = coalesce($2, position), finished_at = CASE WHEN $3::boolean THEN coalesce(finished_at, now()) ELSE finished_at END, updated_at = now() WHERE id = $1`,
     [id, patch.position ?? null, patch.finished ?? false],
   );
-  return getStudySession(db, id);
+  const session = await getStudySession(db, id);
+  return patch.finished ? trackSession(db, session) : session;
 }
 
 export async function deleteStudySession(db: Db, id: number): Promise<boolean> {
-  return (await db.query("DELETE FROM study_sessions WHERE id = $1", [id])).rowCount === 1;
+  const deleted = (await db.query("DELETE FROM study_sessions WHERE id = $1", [id])).rowCount === 1;
+  if (deleted) await releaseEvidence(db, `session:${id}`);
+  return deleted;
 }

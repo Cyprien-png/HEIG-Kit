@@ -415,3 +415,33 @@ test("shared items over HTTP: the author's name, 403 for someone else's, 409 for
   assert.equal((await fetch(`${origin}/api/kb/repos`, { method: "POST", headers: asLea, body: JSON.stringify(repo) })).status, 200);
   assert.equal((await fetch(`${origin}/api/kb/repos?url=${encodeURIComponent(repo.url)}`, { method: "DELETE", headers: asLea })).status, 200);
 });
+
+test("revision plans over the API: created, followed, refused with a readable message", { skip: NO_DB }, async () => {
+  const headers = { ...JSON_HEADERS, ...(await bearer(lea)) };
+  const call = async (method: string, route: string, body?: unknown, as: Record<string, string> = headers) => {
+    const res = await fetch(`${origin}/api/revision-${route}`, { method, headers: as, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, data: res.status === 204 ? undefined : await res.json() };
+  };
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Zurich" }).format(new Date());
+  writeFileSync(path.join(base, "out", "documents", "planning.md"), "# Lecture");
+  const made = await call("POST", "plans", { title: "Vacances", startsOn: day, endsOn: day, items: [{ day, kind: "reading", title: "Lire", ref: "document:planning" }] });
+  assert.equal(made.status, 200);
+  const { id } = made.data;
+  assert.equal(made.data.days[0].items[0].resource.href, "/library/documents/planning.md");
+  assert.equal((await call("POST", "activity", { ref: "document:planning", state: "opened" })).status, 204);
+  const opened = (await call("GET", `plans/${id}`)).data;
+  assert.equal(opened.days[0].items[0].status, "in_progress");
+  const done = await call("PATCH", `plans/${id}/items`, { items: [{ id: opened.days[0].items[0].id, status: "done", feeling: "shaky" }] });
+  assert.deepEqual(done.data.progress, { total: 1, done: 1, submitted: 0, late: 0, todayTotal: 1, todayDone: 1 });
+  assert.equal((await call("GET", "plans")).data.plans.length, 1);
+
+  const bad = await call("POST", `plans/${id}/items`, { items: [{ day: "demain", kind: "task", title: "x" }] });
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /not a day/);
+  assert.match((await call("PATCH", `plans/${id}/items`, { items: [{ id: 1, status: "fini" }] })).data.error, /items\.0\.status/);
+  assert.equal((await call("POST", "activity", { ref: "quiz:1", state: "finished" })).status, 400, "the server sees quizzes by itself");
+  const theirs = { ...JSON_HEADERS, ...(await bearer(noe)) };
+  assert.equal((await call("GET", `plans/${id}`, undefined, theirs)).status, 404);
+  assert.equal((await call("POST", `plans/${id}/days`, { days: [day], kind: "off" }, theirs)).status, 404);
+  assert.equal((await call("DELETE", `plans/${id}`)).status, 204);
+});

@@ -37,6 +37,7 @@
     "correction": "tsx scripts/study.ts correction",
     "profile": "tsx scripts/study.ts profile",
     "quiz": "tsx scripts/study.ts quiz",
+    "plan": "tsx scripts/study.ts plan",
     "typecheck": "tsc --noEmit",
     "aliases": "tsx scripts/aliases.ts",
     "rag:start": "tsx scripts/mcp-token.ts && docker compose -f rag/compose.yml up -d --build --wait",

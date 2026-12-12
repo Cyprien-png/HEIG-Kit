@@ -15,6 +15,7 @@ import * as library from "./library.js";
 import * as pastexams from "./pastexams.js";
 import * as profile from "./profile.js";
 import * as quizzes from "./quizzes.js";
+import * as revision from "./revision.js";
 
 type Json<T> = T extends Date ? string : T extends Buffer ? Buffer : T extends (infer U)[] ? Json<U>[] : T extends object ? { [K in keyof T]: Json<T[K]> } : T;
 
@@ -37,6 +38,8 @@ export type Quiz = Json<quizzes.QuizSummary & { questionList: quizzes.Question[]
 export type QuizProgress = Json<quizzes.Progress>;
 export type QuizAnswered = Json<Awaited<ReturnType<typeof quizzes.answerQuestion>>>;
 export type QuizResult = Json<quizzes.AttemptResult>;
+export type RevisionPlan = Json<revision.RevisionPlan>;
+export type RevisionPlanDetail = Json<revision.RevisionPlanDetail>;
 export type LibraryItem = library.LibraryItem;
 export type LibraryTagPatch = library.LibraryTagPatch;
 
@@ -102,6 +105,18 @@ export interface HeigApi {
   /** Submitted attempts whose open answers wait for the agent's grade. */
   quizGradings(attemptId?: number): Promise<QuizResult[]>;
   gradeQuiz(attemptId: number, grades: quizzes.GradeInput[]): Promise<QuizResult>;
+
+  /** The revision plans (src/app/revision.ts); `archived` adds the ones put away. */
+  revisionPlans(archived?: boolean): Promise<RevisionPlan[]>;
+  revisionPlan(id: number): Promise<RevisionPlanDetail | undefined>;
+  createRevisionPlan(input: revision.PlanInput): Promise<RevisionPlanDetail>;
+  updateRevisionPlan(id: number, patch: revision.PlanPatch): Promise<RevisionPlanDetail>;
+  deleteRevisionPlan(id: number): Promise<boolean>;
+  addRevisionItems(planId: number, items: revision.ItemInput[]): Promise<number[]>;
+  updateRevisionItems(planId: number, patches: revision.ItemPatch[]): Promise<void>;
+  removeRevisionItems(planId: number, ids: number[]): Promise<number>;
+  setRevisionDays(planId: number, change: revision.DaysChange): Promise<revision.PlanChange>;
+  shiftRevisionPlan(planId: number, from: string, days: number): Promise<revision.PlanChange>;
 
   /** The generated documents and videos with their course and tags (on the server when remote). */
   library(keywords?: string[]): Promise<LibraryItem[]>;
@@ -323,6 +338,37 @@ export class LocalApi implements HeigApi {
   async writePastExamFile(id: string, content: Buffer) {
     return pastexams.savePastExamFile(id, content);
   }
+
+  async revisionPlans(archived?: boolean) {
+    return json(await revision.listPlans(this.db, { archived }));
+  }
+  async revisionPlan(id: number) {
+    return json(await revision.getPlan(this.db, id));
+  }
+  async createRevisionPlan(input: revision.PlanInput) {
+    return json(await revision.createPlan(this.db, input));
+  }
+  async updateRevisionPlan(id: number, patch: revision.PlanPatch) {
+    return json(await revision.updatePlan(this.db, id, patch));
+  }
+  deleteRevisionPlan(id: number) {
+    return revision.deletePlan(this.db, id);
+  }
+  addRevisionItems(planId: number, items: revision.ItemInput[]) {
+    return revision.addItems(this.db, planId, items);
+  }
+  updateRevisionItems(planId: number, patches: revision.ItemPatch[]) {
+    return revision.updateItems(this.db, planId, patches);
+  }
+  removeRevisionItems(planId: number, ids: number[]) {
+    return revision.removeItems(this.db, planId, ids);
+  }
+  setRevisionDays(planId: number, change: revision.DaysChange) {
+    return revision.setDays(this.db, planId, change);
+  }
+  shiftRevisionPlan(planId: number, from: string, days: number) {
+    return revision.shiftPlan(this.db, planId, from, days);
+  }
 }
 
 const qs = (params: Record<string, string | number | boolean | undefined>) => {
@@ -520,5 +566,36 @@ export class RemoteApi implements HeigApi {
   async tagLibraryItem(ref: string, patch: LibraryTagPatch) {
     const item = library.findLibraryItem(await this.library(), ref);
     return this.client.patch<LibraryItem>(`/api/library/items/${item.kind}/${encodeURIComponent(item.name)}`, patch);
+  }
+
+  async revisionPlans(archived?: boolean) {
+    return (await this.client.get<{ plans: RevisionPlan[] }>(`/api/revision-plans${qs({ archived })}`).catch((e) => Promise.reject(notFound(e) ? new Error("This server does not know revision plans yet: update it (npm run server:update on the server).") : e))).plans;
+  }
+  revisionPlan(id: number) {
+    return this.client.get<RevisionPlanDetail>(`/api/revision-plans/${id}`).catch((e) => (notFound(e) ? undefined : Promise.reject(e)));
+  }
+  createRevisionPlan(input: revision.PlanInput) {
+    return this.client.post<RevisionPlanDetail>("/api/revision-plans", input);
+  }
+  updateRevisionPlan(id: number, patch: revision.PlanPatch) {
+    return this.client.patch<RevisionPlanDetail>(`/api/revision-plans/${id}`, patch);
+  }
+  deleteRevisionPlan(id: number) {
+    return this.client.delete(`/api/revision-plans/${id}`).then(() => true, (e) => (notFound(e) ? false : Promise.reject(e)));
+  }
+  async addRevisionItems(planId: number, items: revision.ItemInput[]) {
+    return (await this.client.post<{ ids: number[] }>(`/api/revision-plans/${planId}/items`, { items })).ids;
+  }
+  async updateRevisionItems(planId: number, patches: revision.ItemPatch[]) {
+    await this.client.patch(`/api/revision-plans/${planId}/items`, { items: patches });
+  }
+  async removeRevisionItems(planId: number, ids: number[]) {
+    return (await this.client.post<{ removed: number }>(`/api/revision-plans/${planId}/items/remove`, { ids })).removed;
+  }
+  setRevisionDays(planId: number, change: revision.DaysChange) {
+    return this.client.post<revision.PlanChange>(`/api/revision-plans/${planId}/days`, change);
+  }
+  shiftRevisionPlan(planId: number, from: string, days: number) {
+    return this.client.post<revision.PlanChange>(`/api/revision-plans/${planId}/shift`, { from, days });
   }
 }

@@ -83,6 +83,7 @@ cp .env.example .env    # then set HEIG_EMAIL and HEIG_PASSWORD
 | *"exporte en PDF"*, *"montre-moi visuellement pourquoi…"* | `heig:documents`, `heig:visuals` |
 | *"corrige mes exercices"* (photos depuis le téléphone, QR code), *"révise mes points faibles"* | `heig:correct`, `heig:profile` |
 | *"crée-moi des cartes de révision sur…"*, *"ajoute le TE de MAD au calendrier"* | `heig:flashcards`, `heig:calendar` |
+| *"fais-moi un planning de révision pour les vacances, absent du 27 au 30"* | `heig:revision-plan` |
 
 Generated documents and videos go to `~/Documents/HEIG-Kit` and open automatically; the assistant reuses what it already
 generated before creating anything new.

@@ -1,12 +1,13 @@
 import { ArrowDownTrayIcon, DocumentIcon, FilmIcon, TrashIcon } from "@heroicons/react/24/outline";
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { PdfOverlay } from "../components/PdfOverlay";
 import { Markdown } from "../components/Markdown";
 import { type FilterSpec, FilterBar, FilteredGroups, MINE, NothingOfMine, useFilterState, useFiltered } from "../components/ListFilters";
 import { Badge, Button, Card, Empty, ErrorBox, IconButton, Loading, Modal, PageHeader, Segmented, cx } from "../components/ui";
 import { api, useApi } from "../lib/api";
 import { bytes, dateTime } from "../lib/format";
+import { reportActivity } from "../lib/revision";
 import type { LibraryFile, LibraryItem } from "../lib/types";
 
 const fileUrl = (f: LibraryFile) => `/api/library/files/${f.id}`;
@@ -34,9 +35,12 @@ const SPEC: FilterSpec<LibraryItem> = {
 export function Library() {
   const { kind, name } = useParams();
   const navigate = useNavigate();
+  // Opened from a revision plan: closing goes back to it.
+  const back = (useLocation().state as { back?: string } | null)?.back;
   const [filter, setFilter] = useState<"all" | "document" | "video">("all");
   const [state, set] = useFilterState("library", "group", [MINE]);
-  const q = state.q;
+  // The search kept from an earlier visit must not hide the item a plan opens.
+  const q = back && kind ? "" : state.q;
   const items = useApi<{ items: LibraryItem[] }>(`/api/library${q.trim() ? `?q=${encodeURIComponent(q)}` : ""}`, [q]);
   const all = items.data?.items ?? [];
   const ofKind = useMemo(() => all.filter((i) => filter === "all" || i.kind === filter), [all, filter]);
@@ -57,7 +61,7 @@ export function Library() {
           {(item) => <LibraryCard key={`${item.kind}:${item.name}`} item={item} onOpen={(f) => navigate(`/library/${f.id}`)} onDeleted={() => void items.reload()} />}
         </FilteredGroups>
       )}
-      {opened && <Viewer file={opened} item={all.find((i) => i.files.some((f) => f.id === opened.id))} onClose={() => navigate("/library")} />}
+      {opened && <Viewer file={opened} item={all.find((i) => i.files.some((f) => f.id === opened.id))} onClose={() => navigate(back ?? "/library")} />}
     </div>
   );
 }
@@ -117,6 +121,17 @@ function Viewer({ file, item, onClose }: { file: LibraryFile; item?: LibraryItem
   const [text, setText] = useState<string>();
   const url = fileUrl(file);
   const isVideo = [".mp4", ".mov", ".gif"].includes(file.ext);
+  const ref = item && `${item.kind}:${item.name}`;
+  // A revision plan holding this document or this video follows what is done here.
+  const watched = useRef<"started" | "finished">(undefined);
+  const watch = (state: "started" | "finished") => {
+    if (!ref || watched.current === state || watched.current === "finished") return;
+    watched.current = state;
+    reportActivity(ref, state);
+  };
+  useEffect(() => {
+    if (ref && !isVideo) reportActivity(ref, "opened");
+  }, [ref, isVideo]);
   const isText = file.ext === ".md" || file.ext === ".py";
   useEffect(() => {
     if (!isText) return;
@@ -134,7 +149,7 @@ function Viewer({ file, item, onClose }: { file: LibraryFile; item?: LibraryItem
           </a>
         </div>
         {isVideo && file.ext !== ".gif" ? (
-          <video src={url} controls playsInline preload="metadata" className="w-full rounded-lg bg-black aspect-video" />
+          <video src={url} controls playsInline preload="metadata" onPlay={() => watch("started")} onEnded={() => watch("finished")} onTimeUpdate={(e) => e.currentTarget.currentTime >= e.currentTarget.duration * 0.9 && watch("finished")} className="w-full rounded-lg bg-black aspect-video" />
         ) : file.ext === ".gif" ? (
           <img src={url} alt={file.name} className="w-full rounded-lg" />
         ) : isText ? (

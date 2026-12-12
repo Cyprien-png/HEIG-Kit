@@ -8,6 +8,8 @@ import { abandonAttempt, createQuiz, finishAttempt, getQuiz, gradeAttempt, pendi
 import { saveSnapshot, latestSnapshot } from "../src/app/snapshots.js";
 import { AccessDenied, type Identity, allowLocalOwner, requireExplicitIdentity, runAs } from "../src/identity.js";
 import type { Db } from "../src/rag/db.js";
+import { isoDate } from "../src/dates.js";
+import { addItems, createPlan, deletePlan, getPlan, listPlans, setDays, updateItems, updatePlan } from "../src/app/revision.js";
 import { testDb } from "./helpers/db.js";
 
 let db: Db | undefined;
@@ -73,6 +75,28 @@ test("the answers of a quiz are seen, changed and graded by their account only",
     await assert.rejects(runAs(other, () => gradeAttempt(db!, attempt.id, [{ questionId: question, points: 1, feedback: "." }])), /No attempt/);
   }
   assert.equal((await runAs(alice, () => pendingGradings(db!))).length, 1);
+});
+
+test("a revision plan is seen, changed and moved by its account only", async (t) => {
+  if (!db) return t.skip("no local database");
+  const day = isoDate(new Date());
+  const quiz = await runAs(alice, () => createQuiz(db!, { title: "Isolation des plannings", course: "MAD" }, [{ statement: "Vrai ?", answer: true }]));
+  const plan = await runAs(alice, () => createPlan(db!, { title: "Vacances", startsOn: day, endsOn: day, items: [{ day, kind: "quiz", title: "Quiz", ref: `quiz:${quiz.id}` }] }));
+  const item = plan.days[0].items[0].id;
+  for (const other of [bob, admin]) {
+    assert.deepEqual(await runAs(other, () => listPlans(db!, { archived: true })), []);
+    assert.equal(await runAs(other, () => getPlan(db!, plan.id)), undefined);
+    await assert.rejects(runAs(other, () => updatePlan(db!, plan.id, { title: "pris" })), /No revision plan/);
+    await assert.rejects(runAs(other, () => addItems(db!, plan.id, [{ day, kind: "task", title: "x" }])), /No revision plan/);
+    await assert.rejects(runAs(other, () => updateItems(db!, plan.id, [{ id: item, status: "done" }])), /No activity/);
+    await assert.rejects(runAs(other, () => setDays(db!, plan.id, { days: [day], kind: "off" })), /No revision plan/);
+    assert.equal(await runAs(other, () => deletePlan(db!, plan.id)), false);
+    await assert.rejects(runAs(other, () => db!.query("INSERT INTO revision_items (plan_id, day, position, kind, title) VALUES ($1, $2, 1, 'task', 'x')", [plan.id, day])), AccessDenied);
+    // Their own work on the same shared quiz, or a correction naming the activity, moves nothing.
+    await runAs(other, async () => finishAttempt(db!, (await startAttempt(db!, quiz.id)).attempt.id));
+    await runAs(other, () => createCorrection(db!, { title: "x", planItem: item }));
+  }
+  assert.equal((await runAs(alice, () => getPlan(db!, plan.id)))!.days[0].items[0].status, "todo");
 });
 
 test("each account has its own calendars and events", async (t) => {

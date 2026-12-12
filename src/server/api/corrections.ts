@@ -22,6 +22,9 @@ function flag(body: Record<string, unknown>, name: string): boolean | undefined 
   return value;
 }
 
+/** The activity of a revision plan the work answers; one of another account changes nothing. */
+const planItem = (body: Record<string, unknown>) => (body.planItem === undefined ? undefined : intParam(String(body.planItem), "planItem"));
+
 export function registerCorrectionRoutes(router: Router, app: App): void {
   router.get("/api/corrections", async ({ url }) => {
     const state = url.searchParams.get("state");
@@ -41,6 +44,7 @@ export function registerCorrectionRoutes(router: Router, app: App): void {
       notes: stringField(body, "notes", { optional: true, max: 4000 }),
       exam: stringField(body, "exam", { optional: true, max: 220 }),
       affectsProfile: flag(body, "affectsProfile"),
+      planItem: planItem(body),
     });
     } catch (error) {
       rethrowRefusal(error);
@@ -71,7 +75,7 @@ export function registerCorrectionRoutes(router: Router, app: App): void {
     const nullable = (name: string, max: number) => (body[name] === null ? null : stringField(body, name, { optional: true, max }));
     let correction;
     try {
-      correction = await updateCorrection(app.db, params.id, { title: stringField(body, "title", { optional: true, max: 200 }), course: nullable("course", 40), topic: nullable("topic", 200), notes: nullable("notes", 4000), exam: nullable("exam", 220), affectsProfile: flag(body, "affectsProfile") });
+      correction = await updateCorrection(app.db, params.id, { title: stringField(body, "title", { optional: true, max: 200 }), course: nullable("course", 40), topic: nullable("topic", 200), notes: nullable("notes", 4000), exam: nullable("exam", 220), affectsProfile: flag(body, "affectsProfile"), planItem: planItem(body) });
     } catch (error) {
       rethrowRefusal(error);
       throw new HttpError(400, error instanceof Error ? error.message : String(error));

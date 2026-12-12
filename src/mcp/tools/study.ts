@@ -320,11 +320,12 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
         notes: z.string().optional().describe("What the student should photograph, shown on the capture page"),
         exam: z.string().optional().describe("When the work is a mock exam of the library (list_mock_exams): the statement's id, document:<name>, so that the Tests blancs page shows it as done with its grade"),
         affects_profile: z.boolean().optional().describe("Default true: the correction counts in the profile (course grade, weaknesses, chapters). false when the student asks that this work does not count; then do not call add_profile_notes for it"),
+        plan_item: z.number().int().optional().describe("When the work is an activity of a revision plan (#id in get_revision_plan): its status follows the correction"),
       },
     },
     async (a) => {
       try {
-        const c = await api.createCorrection({ title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile });
+        const c = await api.createCorrection({ title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile, planItem: a.plan_item });
         const qr = await QRCode.toString(c.captureUrl, { type: "terminal", small: true });
         const png = (await QRCode.toDataURL(c.captureUrl, { margin: 1, width: 360 })).split(",")[1];
         const text =
@@ -369,11 +370,12 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
         notes: z.string().nullable().optional().describe("What the student should photograph, shown on the capture page"),
         exam: z.string().nullable().optional().describe("The mock exam this work answers (list_mock_exams id, document:<name>); null unlinks it"),
         affects_profile: z.boolean().optional().describe("true: the correction counts in the profile (the default); false: it is left out of the course grade, weaknesses and chapters (its notes are kept and count again if set back to true)"),
+        plan_item: z.number().int().optional().describe("The activity of a revision plan this work answers (#id in get_revision_plan)"),
       },
     },
     async (a) =>
       respond(async () => {
-        const c = await api.updateCorrection(a.id, { title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile });
+        const c = await api.updateCorrection(a.id, { title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile, planItem: a.plan_item });
         return `Correction ${c.id}: ${c.title}${c.course ? ` (${c.course}${c.topic ? `, ${c.topic}` : ""})` : ""}, state ${c.state}${c.exam ? `, exam ${c.exam}` : ""}${c.affectsProfile ? "" : ", NOT counted in the profile"}.`;
       }),
   );

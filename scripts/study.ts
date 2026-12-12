@@ -1,5 +1,5 @@
 /**
- * Calendar, flashcards, corrections, profile and quizzes from the terminal (used by the heig:* skills). On a computer connected
+ * Calendar, flashcards, corrections, profile, quizzes and revision plans from the terminal (used by the heig:* skills). On a computer connected
  * to a server (HEIG_REMOTE_URL) everything happens there; otherwise in the local database.
  *
  *   npm run calendar -- [--from D] [--to D] [--kind exam] [--course MAD] [--calendar <id|name>] [--json]   events (default: 14 days)
@@ -20,6 +20,10 @@
  *                      | file <COURSE> [--all]                               writes its chapter on each note without one (every note with --all)
  *                      | chapters [<COURSE>] [--file chapters.json]   (sets them: { "chapters": [ { "title": "…", "keywords": ["…"] } ] })
  *   npm run quiz -- [list [--course RXI]] | show <id> | create --file quiz.json | play <id> [--shuffle] | result <attempt id> | grading [<attempt id>] | grade <attempt id> --file grades.json | delete <id>
+ *   npm run plan -- [list [--all]] | show <id> [--day today|D] [--from D] [--to D] | create --file plan.json | set <id> [--title …] [--description …] [--from D] [--to D]
+ *   npm run plan -- add <id> --file items.json | edit <id> --file items.json | remove <id> <item id…> | status <id> <item id…> <todo|in_progress|submitted|done|skipped>
+ *   npm run plan -- days <id> <off|review|work> <D…> [--mode shift|next|keep] [--title …] [--notes …] | shift <id> <from D> <days> | archive <id> | unarchive <id> | delete <id>
+ *                      plan.json: { "title", "description", "startsOn", "endsOn", "days": [{ "day", "kind", "title", "note" }], "items": [{ "day", "kind", "title", "instructions", "course", "ref", "minutes" }] }
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -28,6 +32,7 @@ import { parseArgs } from "node:util";
 import QRCode from "qrcode";
 import { type HeigApi, LocalApi, RemoteApi } from "../src/app/api.js";
 import { reuseClaim } from "../src/app/reuse.js";
+import { type DayKind, type ItemInput, type ItemPatch, type ItemStatus, type MoveMode, type PlanInput, formatChange, formatPlan, formatPlans } from "../src/app/revision.js";
 import { chapterLabel, formatProfile, profileSince } from "../src/app/profile.js";
 import { type GradeInput, LETTERS, type QuestionInput, formatPoints, gradingText, kindOf, lettersOf, parseChoice } from "../src/app/quizzes.js";
 import { TIME_ZONE } from "../src/dates.js";
@@ -71,6 +76,9 @@ const { values, positionals } = parseArgs({
     // After a refusal for similar existing decks or quizzes: those looked at (comma separated) and why another is needed.
     checked: { type: "string" },
     "new-because": { type: "string" },
+    day: { type: "string" },
+    mode: { type: "string" },
+    "plan-item": { type: "string" },
   },
 });
 
@@ -254,7 +262,7 @@ async function correction(api: HeigApi): Promise<void> {
   switch (action) {
     case "new": {
       // No title needed: the QR code comes out at once, `set` names the correction while the student photographs.
-      const c = await api.createCorrection({ title: rest[0] ?? values.title, course: values.course, topic: values.topic, notes: values.notes, exam: values.exam, affectsProfile: values["no-profile"] ? false : undefined });
+      const c = await api.createCorrection({ title: rest[0] ?? values.title, course: values.course, topic: values.topic, notes: values.notes, exam: values.exam, affectsProfile: values["no-profile"] ? false : undefined, planItem: values["plan-item"] ? Number(values["plan-item"]) : undefined });
       if (values.json) return out(c);
       console.log(`Correction ${c.id} created. Scan this code with your phone to photograph your work:\n`);
       console.log(await QRCode.toString(c.captureUrl, { type: "terminal", small: true }));
@@ -434,10 +442,65 @@ async function quiz(api: HeigApi): Promise<void> {
   }
 }
 
+async function plan(api: HeigApi): Promise<void> {
+  const id = Number(rest[0]);
+  const needId = () => {
+    if (!Number.isInteger(id) || id < 1) throw new Error("Usage: npm run plan -- [list] | show|set|add|edit|remove|status|days|shift|archive|unarchive|delete <plan id> …");
+  };
+  const show = async (options: { from?: string; to?: string } = {}) => {
+    const found = await api.revisionPlan(id);
+    if (!found) throw new Error(`No revision plan ${rest[0]}`);
+    const day = values.day === "today" ? found.today : values.day;
+    return out(values.json ? found : formatPlan(found, day ? { from: day, to: day } : options));
+  };
+  // A file holds the list itself or { "items": [...] }.
+  const items = <T>() => {
+    const content = readJsonFile<T[] | { items: T[] }>(values.file, "items");
+    return Array.isArray(content) ? content : content.items;
+  };
+  if (action !== undefined && action !== "list" && action !== "create") needId();
+  switch (action) {
+    case undefined:
+    case "list": {
+      const plans = await api.revisionPlans(values.all);
+      return out(values.json ? plans : formatPlans(plans));
+    }
+    case "show":
+      return show({ from: values.from, to: values.to });
+    case "create": {
+      const created = await api.createRevisionPlan(readJsonFile<PlanInput>(values.file, "plan"));
+      return out(values.json ? created : `Plan ${created.id} created.\n\n${formatPlan(created)}`);
+    }
+    case "set":
+      return out(formatPlans([await api.updateRevisionPlan(id, { title: values.title, description: values.description, startsOn: values.from, endsOn: values.to })]));
+    case "archive":
+    case "unarchive":
+      return out(formatPlans([await api.updateRevisionPlan(id, { archived: action === "archive" })]));
+    case "add":
+      return out(`Added: ${(await api.addRevisionItems(id, items<ItemInput>())).map((i) => `#${i}`).join(" ")}`);
+    case "edit":
+      await api.updateRevisionItems(id, items<ItemPatch>());
+      return show();
+    case "remove":
+      return out(`${await api.removeRevisionItems(id, rest.slice(1).map(Number))} removed.`);
+    case "status":
+      await api.updateRevisionItems(id, rest.slice(1, -1).map((i) => ({ id: Number(i), status: rest.at(-1) as ItemStatus })));
+      return out("Status changed.");
+    case "days":
+      return out(formatChange(await api.setRevisionDays(id, { kind: rest[1] as DayKind, days: rest.slice(2), mode: values.mode as MoveMode | undefined, title: values.title, note: values.notes })));
+    case "shift":
+      return out(formatChange(await api.shiftRevisionPlan(id, rest[1], Number(rest[2]))));
+    case "delete":
+      return out((await api.deleteRevisionPlan(id)) ? "Plan deleted." : "No such plan.");
+    default:
+      throw new Error(`Unknown command "${action}". See the top of scripts/study.ts.`);
+  }
+}
+
 async function main(): Promise<void> {
-  const commands: Record<string, (api: HeigApi) => Promise<void>> = { calendar, cards, correction, profile, quiz };
+  const commands: Record<string, (api: HeigApi) => Promise<void>> = { calendar, cards, correction, profile, quiz, plan };
   const run = commands[command];
-  if (!run) throw new Error("Usage: npm run calendar|cards|correction|profile|quiz -- …");
+  if (!run) throw new Error("Usage: npm run calendar|cards|correction|profile|quiz|plan -- …");
   const { api, close } = await openApi();
   try {
     await run(api);

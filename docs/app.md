@@ -21,7 +21,7 @@ Everything lives in the existing Postgres database (`rag/migrations/003_app.sql`
 The web app has four places, the tabs of the phone's bottom bar: **Accueil** (the day, four counters, a radar with the grade of
 each course of the current semester on its exercises, corrected exercises and quiz answers together on the Swiss scale,
 today's events), **Calendrier**,
-**Révision** (cards, quizzes, mock exams, courses, library, corrections, profile) and **Études** (study plan with folding years and
+**Révision** (revision plans, cards, quizzes, mock exams, courses, library, corrections, profile) and **Études** (study plan with folding years and
 modules, grades grouped by module with the credit-weighted module average and the usual promotion rule, the
 transcript). The cog opens the settings panel: theme, the account (password, edu-ID connection), logout, and for administrators the
 server status and the journal of the accounts ([accounts.md](accounts.md)). On a desktop the same places form the
@@ -240,6 +240,31 @@ a chapter is filed by its topic, by the chapter number of its source, or by a ch
    wrong), what is wrong and the right way, the probable cause, topics. `submit_correction` stores the result.
 4. The web page shows the digital version with two toggles: verdicts only (to find one's mistake first), then the
    full correction. Mistakes are recorded in the profile.
+
+## Revision plans (« Plannings »)
+
+A revision plan (`src/app/revision.ts`, tables `revision_plans`, `revision_days`, `revision_items`) is a title, a
+description and a period whose days hold activities in the order to do them. It is personal; the decks, quizzes, videos
+and documents it opens are the shared ones. Agents write it (`create_revision_plan` and the other `*_revision_*` tools,
+`npm run plan`, skill `heig:revision-plan`); the page « Plannings » lists the plans and opens one on today, with a
+strip of days to go to the others.
+
+- **Days** are work days unless a row says `off` (nothing can be planned) or `review` (the plan is looked at again with
+  the agent). When a day closes, its open activities follow a mode: `shift` slides the whole programme from that day on
+  over the available days (`slide()`; days off keep their dates, titles and reviews travel with their day, the plan
+  ends later if needed), `next` sends them to the next available day, `keep` leaves them. What is done or handed in
+  never moves. `POST …/shift` delays everything open from a day on.
+- **Activities** have a kind (video, reading, exercise, cards, quiz, exam, review, task) and a `ref`, checked when it is
+  written: `video:`, `document:`, `course:`, `exam:`, `deck:`, `quiz:`. Without one they show as being prepared.
+- **Status**: `todo`, `in_progress`, `submitted` (handed in, waiting for a correction), `done`, `skipped`. It moves with
+  the work, whatever the way it is done: the functions that record a quiz attempt, a card session, a work copy or a
+  correction call `recordActivity` (`src/app/revisiontrack.ts`), and the browser reports what only it sees (a document
+  opened, a video started or watched to 90 %) on `POST /api/revision-activity`. The activity tied to that record moves,
+  otherwise one per plan that opens the same thing: the one under way, the latest one due, or a future one only if it is
+  the first of its kind (a planned repetition waits for its day). A status never goes back by itself; by hand or over MCP
+  it can be set to anything, and `todo` forgets the work done.
+- The result (score, grade, cards to see again) is read from the record, not copied. The student adds « compris », « pas
+  sûr » or « pas compris » and a comment, which the agent reads on the days of review.
 
 ## Profile
 

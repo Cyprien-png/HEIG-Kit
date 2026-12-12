@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:f
 import path from "node:path";
 import { DATA_DIR } from "../paths.js";
 import type { Db } from "../rag/db.js";
+import { recordActivity, releaseEvidence } from "./revisiontrack.js";
 import { checkExam } from "./corrections.js";
 
 export const MAX_SOURCE_BYTES = 60 * 1024 ** 2;
@@ -120,6 +121,9 @@ export interface WorkcopyInput {
   pageCount?: number;
 }
 
+/** What a copy is made of, as a revision plan names it: an exam, or the library document whose file name it carries. */
+const opened = (copy: Workcopy) => [copy.exam, copy.sourceLabel && `document:${copy.sourceLabel.replace(/\.pdf$/i, "")}`];
+
 export async function createWorkcopy(db: Db, input: WorkcopyInput): Promise<Workcopy> {
   const title = input.title.trim();
   if (!title) throw new Error("title is required");
@@ -127,7 +131,9 @@ export async function createWorkcopy(db: Db, input: WorkcopyInput): Promise<Work
   if (!Number.isInteger(pages) || pages < 0 || pages > MAX_PAGES) throw new Error(`page count must be between 0 and ${MAX_PAGES}`);
   const id = randomUUID();
   await db.query("INSERT INTO workcopies (id, title, course, exam, source_label, page_count) VALUES ($1, $2, $3, $4, $5, $6)", [id, title, input.course ?? null, checkExam(input.exam) ?? null, input.sourceLabel ?? null, pages]);
-  return (await getWorkcopy(db, id))!;
+  const copy = (await getWorkcopy(db, id))!;
+  await recordActivity(db, { state: "in_progress", refs: opened(copy), evidence: `copy:${id}` });
+  return copy;
 }
 
 export async function getWorkcopy(db: Db, id: string): Promise<Workcopy | undefined> {
@@ -188,7 +194,11 @@ export async function updateWorkcopy(db: Db, id: string, patch: WorkcopyPatch, b
       baseRev ?? -1,
     ],
   );
-  if (rows[0]) return row(rows[0], true);
+  if (rows[0]) {
+    const copy = row(rows[0], true);
+    if (patch.submitted) await recordActivity(db, { state: "submitted", refs: opened(copy), evidence: copy.correctionId ? `correction:${copy.correctionId}` : `copy:${id}`, previous: `copy:${id}` });
+    return copy;
+  }
   const current = await getWorkcopy(db, id);
   if (current && replace) throw new RevisionConflict(current);
   return undefined;
@@ -215,6 +225,9 @@ export function sourceFile(id: string): string | undefined {
 export async function deleteWorkcopy(db: Db, id: string): Promise<boolean> {
   if (!/^[0-9a-f-]{36}$/.test(id)) return false;
   const deleted = (await db.query("DELETE FROM workcopies WHERE id = $1", [id])).rowCount === 1;
-  if (deleted) rmSync(workcopyDir(id), { recursive: true, force: true });
+  if (deleted) {
+    rmSync(workcopyDir(id), { recursive: true, force: true });
+    await releaseEvidence(db, `copy:${id}`);
+  }
   return deleted;
 }

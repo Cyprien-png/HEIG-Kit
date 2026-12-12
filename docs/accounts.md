@@ -10,7 +10,7 @@ server is not open: nobody creates an account over the network.
 | The indexed course material (knowledge base), past written tests | Timetable, calendars and their events, deadlines |
 | The library: generated documents and videos | Grades, absences, study plan, profile and its notes |
 | Flashcard decks and their cards | Corrections, their photos, work copies |
-| Quizzes and their questions | Study progress on the cards, quiz attempts and scores |
+| Quizzes and their questions | Study progress on the cards, quiz attempts and scores, revision plans |
 | | The edu-ID session and credentials, the rendering jobs |
 
 - A shared item is **changed only by its author or an administrator**, and **deleted only by an administrator**, its

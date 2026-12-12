@@ -13,6 +13,7 @@ import { registerNotificationRoutes } from "./notifications.js";
 import { registerPastExamRoutes } from "./pastexams.js";
 import { registerProfileRoutes } from "./profile.js";
 import { registerQuizRoutes } from "./quizzes.js";
+import { registerRevisionRoutes } from "./revision.js";
 import { Router } from "./router.js";
 import { registerStatusRoutes } from "./status.js";
 import { registerWorkcopyRoutes } from "./workcopies.js";
@@ -34,6 +35,7 @@ export function createApi(app: App): Router {
   registerPastExamRoutes(router, app);
   registerProfileRoutes(router, app);
   registerQuizRoutes(router, app);
+  registerRevisionRoutes(router, app);
   registerStatusRoutes(router, app);
   registerWorkcopyRoutes(router, app);
   return router;

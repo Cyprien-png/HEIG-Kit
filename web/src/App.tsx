@@ -30,6 +30,8 @@ const Grades = lazy(() => import("./pages/Grades").then((m) => ({ default: m.Gra
 const Studies = lazy(() => import("./pages/Studies").then((m) => ({ default: m.Studies })));
 const Journal = lazy(() => import("./pages/Journal").then((m) => ({ default: m.Journal })));
 const Status = lazy(() => import("./pages/Status").then((m) => ({ default: m.Status })));
+const Plans = lazy(() => import("./pages/Plans").then((m) => ({ default: m.Plans })));
+const PlanDetail = lazy(() => import("./pages/PlanDetail").then((m) => ({ default: m.PlanDetail })));
 const Revision = lazy(() => import("./pages/Hub").then((m) => ({ default: m.Revision })));
 const Etudes = lazy(() => import("./pages/Hub").then((m) => ({ default: m.Etudes })));
 
@@ -73,6 +75,8 @@ export function App() {
                       <Route path="calendar" element={<NeedsCampus><Calendar /></NeedsCampus>} />
                       <Route path="revision" element={<Revision />} />
                       <Route path="etudes" element={<Etudes />} />
+                      <Route path="plans" element={<Plans />} />
+                      <Route path="plans/:id" element={<PlanDetail />} />
                       <Route path="courses" element={<Courses />} />
                       <Route path="courses/:code" element={<CourseDetail />} />
                       <Route path="documents/:id" element={<DocumentView />} />

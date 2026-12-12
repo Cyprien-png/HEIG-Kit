@@ -6,6 +6,7 @@ import { Markdown } from "../components/Markdown";
 import { PdfReader } from "../lib/pdf";
 import { Badge, Button, Card, ErrorBox, Input, Loading, PageHeader, Segmented } from "../components/ui";
 import { useApi } from "../lib/api";
+import { reportActivity } from "../lib/revision";
 import type { DocumentText } from "../lib/types";
 import { DOC_TYPE_LABEL } from "./Courses";
 
@@ -35,6 +36,8 @@ export function DocumentView() {
   useEffect(() => {
     fetch(fileUrl, { method: "HEAD", credentials: "same-origin" }).then((r) => setHasFile(r.ok && (r.headers.get("content-type") ?? "").includes("pdf"))).catch(() => setHasFile(false));
   }, [fileUrl]);
+
+  useEffect(() => reportActivity(`course:${id}`, "opened"), [id]);
 
   const pages = useMemo(() => {
     const text = doc.data?.text ?? "";

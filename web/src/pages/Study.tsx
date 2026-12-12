@@ -1,6 +1,6 @@
 import { CheckIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Markdown } from "../components/Markdown";
 import { AnswerButton, Session, SessionCard, type SlotState } from "../components/Session";
 import { CardBody, type SwipeCardHandle, SwipeCard, UnderCard, cardNumber } from "../components/SwipeCard";
@@ -39,7 +39,7 @@ export function Study() {
   const [flipped, setFlipped] = useState(false);
   const [busy, setBusy] = useState(false);
   const swipe = useRef<SwipeCardHandle>(null);
-  const back = id ? `/cards/${id}` : "/cards";
+  const back = (useLocation().state as { back?: string } | null)?.back ?? (id ? `/cards/${id}` : "/cards");
   const deck = id ? Number(id) : undefined;
 
   const load = useCallback(async () => {

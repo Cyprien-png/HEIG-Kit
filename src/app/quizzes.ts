@@ -9,6 +9,7 @@ import { currentIdentity } from "../identity.js";
 import { notify } from "./notify.js";
 import { type Authorship, authorColumns, authorship, requireAdminToDelete, requireEditable } from "./sharing.js";
 import type { Db } from "../rag/db.js";
+import { recordActivity, releaseEvidence } from "./revisiontrack.js";
 import { type Existing, type ReuseClaim, requireNew } from "./reuse.js";
 
 export type AttemptMode = "web" | "voice" | "cli";
@@ -419,6 +420,7 @@ export async function startAttempt(db: Db, quizId: number, mode: AttemptMode = "
     questions.reduce((sum, q) => sum + (q.points ?? 1), 0),
   ]);
   const attempt = (await getAttempt(db, Number(rows[0].id)))!;
+  await recordActivity(db, { state: "in_progress", refs: [`quiz:${quizId}`], evidence: `attempt:${attempt.id}` });
   return { attempt, next: asked({ ...questions[0], position: 1 }) };
 }
 
@@ -558,6 +560,7 @@ export async function savePlace(db: Db, attemptId: number, place: { currentQuest
 /** Drops an attempt that was not submitted; a finished one is kept. */
 export async function abandonAttempt(db: Db, attemptId: number): Promise<boolean> {
   const { rowCount } = await db.query("DELETE FROM quiz_attempts WHERE id = $1 AND finished_at IS NULL", [attemptId]);
+  if (rowCount) await releaseEvidence(db, `attempt:${attemptId}`);
   return (rowCount ?? 0) > 0;
 }
 
@@ -569,6 +572,7 @@ export async function finishAttempt(db: Db, attemptId: number): Promise<AttemptR
   );
   const result = await attemptResult(db, attemptId);
   if (!result) throw new Error(`No attempt ${attemptId}`);
+  await recordActivity(db, { state: result.attempt.pending ? "submitted" : "done", refs: [`quiz:${result.quiz.id}`], evidence: `attempt:${attemptId}` });
   return result;
 }
 

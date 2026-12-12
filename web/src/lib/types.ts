@@ -589,3 +589,51 @@ export interface QuizPlayState {
   currentQuestion?: number;
   flagged: number[];
 }
+
+/** Revision plans (src/app/revision.ts). Days are YYYY-MM-DD texts. */
+export type PlanItemKind = "video" | "reading" | "exercise" | "cards" | "quiz" | "exam" | "review" | "task";
+export type PlanItemStatus = "todo" | "in_progress" | "submitted" | "done" | "skipped";
+export type PlanDayKind = "work" | "off" | "review";
+export type PlanFeeling = "ok" | "shaky" | "lost";
+
+export interface RevisionPlan {
+  id: number;
+  title: string;
+  description?: string;
+  startsOn: string;
+  endsOn: string;
+  archived: boolean;
+  progress: { total: number; done: number; submitted: number; late: number; todayTotal: number; todayDone: number };
+}
+
+export interface RevisionItem {
+  id: number;
+  planId: number;
+  day: string;
+  position: number;
+  kind: PlanItemKind;
+  title: string;
+  instructions?: string;
+  course?: string;
+  ref?: string;
+  resource?: { title: string; href?: string; missing?: boolean };
+  minutes?: number;
+  status: PlanItemStatus;
+  outcome?: { kind: "quiz" | "correction" | "copy" | "cards"; state: "open" | "pending" | "done"; label: string; ratio?: number; href: string };
+  feeling?: PlanFeeling;
+  comment?: string;
+}
+
+export interface RevisionDay {
+  day: string;
+  kind: PlanDayKind;
+  title?: string;
+  note?: string;
+  minutes: number;
+  items: RevisionItem[];
+}
+
+export interface RevisionPlanDetail extends RevisionPlan {
+  today: string;
+  days: RevisionDay[];
+}

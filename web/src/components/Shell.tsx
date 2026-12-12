@@ -4,6 +4,7 @@ import {
   ArchiveBoxIcon,
   ArrowRightStartOnRectangleIcon,
   BookOpenIcon,
+  CalendarDateRangeIcon,
   CalendarDaysIcon,
   ChartBarIcon,
   CheckBadgeIcon,
@@ -42,12 +43,13 @@ export interface NavItem {
 export const TABS: NavItem[] = [
   { to: "/", label: "Accueil", icon: HomeIcon },
   { to: "/calendar", label: "Calendrier", icon: CalendarDaysIcon, campus: true },
-  { to: "/revision", label: "Révision", icon: BookOpenIcon, under: ["/cards", "/study", "/quiz", "/exams", "/past-exams", "/courses", "/documents", "/library", "/copies", "/corrections", "/profile"] },
+  { to: "/revision", label: "Révision", icon: BookOpenIcon, under: ["/plans", "/cards", "/study", "/quiz", "/exams", "/past-exams", "/courses", "/documents", "/library", "/copies", "/corrections", "/profile"] },
   { to: "/etudes", label: "Études", icon: AcademicCapIcon, under: ["/studies", "/grades"] },
 ];
 
 /** What the Révision and Études hubs lead to (also the sections of the desktop sidebar). */
 export const REVISION: NavItem[] = [
+  { to: "/plans", label: "Plannings", icon: CalendarDateRangeIcon, hint: "Quoi réviser chaque jour, dans l'ordre" },
   { to: "/cards", label: "Cartes", icon: RectangleStackIcon, hint: "Répétition espacée, recto-verso" },
   { to: "/quiz", label: "Quiz", icon: QuestionMarkCircleIcon, hint: "Vrai/faux, QCM et questions ouvertes" },
   { to: "/exams", label: "Tests blancs", icon: ClipboardDocumentCheckIcon, hint: "TE blancs par cours, faits ou à faire, notes" },

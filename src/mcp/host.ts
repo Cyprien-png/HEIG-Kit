@@ -36,6 +36,7 @@ import { registerOutputTools } from "./tools/output.js";
 import { registerRemoteOutputTools } from "./tools/remote.js";
 import { localRepos, registerRepoTools } from "./tools/repos.js";
 import { registerQuizTools } from "./tools/quiz.js";
+import { registerRevisionTools } from "./tools/revision.js";
 import { registerStudyPrompts, registerStudyTools } from "./tools/study.js";
 
 // With stdio, stdout carries the protocol: everything the services log goes to stderr.
@@ -73,7 +74,11 @@ const INSTRUCTIONS = `HEIG-Kit gives access to a HEIG-VD student's school inform
   the student's own attempt of one goes through create_correction with exam set to exam:<id>.
 - The calendar (get_calendar, set_calendar_event) merges GAPS, Cyberlearn and manual events; flashcards (create_deck) and
   corrections of photographed work (create_correction, get_correction, submit_correction, prompt correct_exercises) feed
-  the student's profile (get_profile, add_profile_notes): read it before preparing revisions.`;
+  the student's profile (get_profile, add_profile_notes): read it before preparing revisions.
+- Revision plans (plannings de révision: create_revision_plan, get_revision_plan…) say what to do on each day of a
+  period, in order: videos, readings, sheets, cards, quizzes, mock exams. Prepare the material first or attach it later
+  (update_revision_items with ref); statuses move by themselves when the student works on the web app, and the tools set
+  them too. On a day of review, read the results and what the student did not understand, then change what follows.`;
 
 const REMOTE_INSTRUCTIONS = `${INSTRUCTIONS.replace("reuse what exists (open_generated)", "reuse what exists (get_download_link)")}
 - This server is remote: render_document, render_animation and render_hq_video queue a job, followed with get_job, which gives download
@@ -114,6 +119,7 @@ async function buildServer(user?: User): Promise<McpServer> {
   registerOutputs(server);
   registerStudyTools(server, study);
   registerQuizTools(server, study);
+  registerRevisionTools(server, study);
   registerLibraryTools(server, study);
   registerStudyPrompts(server);
   registerRepoTools(server, repos.store, repos.where);
