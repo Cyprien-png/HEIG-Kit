@@ -502,33 +502,22 @@ export interface RequestEntry {
 
 // Quizzes (mirrors src/app/quizzes.ts)
 
+export type QuizQuestionKind = "truefalse" | "mcq" | "open";
+
 export interface QuizSummary extends Authorship {
   id: number;
-  /** Only true/false statements, only multiple-choice questions (QCM), or both. */
-  kind: "truefalse" | "mcq" | "mixed";
+  kinds: QuizQuestionKind[];
   course?: string;
   title: string;
   description?: string;
   createdAt: string;
   questions: number;
   attempts: number;
-  last?: { attemptId: number; score: number; total: number; finishedAt: string };
+  /** The last attempt, when it was not submitted. */
+  open?: { attemptId: number; answered: number; total: number; startedAt: string };
+  /** `pending` open answers wait for their grade. */
+  last?: { attemptId: number; score: number; total: number; finishedAt: string; pending: number };
   best?: { score: number; total: number };
-}
-
-export interface QuizQuestion {
-  id: number;
-  quizId: number;
-  position: number;
-  statement: string;
-  answer?: boolean;
-  options?: string[];
-  correct?: number[];
-  explanation?: string;
-  source?: string;
-  topic?: string;
-  chapter?: string;
-  section?: string;
 }
 
 export interface QuizAttempt {
@@ -540,10 +529,13 @@ export interface QuizAttempt {
   total: number;
   answered: number;
   score: number;
+  maxScore: number;
+  pending: number;
 }
 
 export interface QuizAnswer {
   questionId: number;
+  kind: QuizQuestionKind;
   position: number;
   statement: string;
   expected?: boolean;
@@ -552,6 +544,14 @@ export interface QuizAnswer {
   options?: string[];
   expectedChoice?: number[];
   choice?: number[];
+  /** An open question: the student's text, the expected answer, and the grade of the AI. */
+  text?: string;
+  reference?: string;
+  criteria?: string;
+  grading?: { feedback: string; strengths?: string };
+  pending: boolean;
+  points: number;
+  maxPoints: number;
   correct: boolean;
   explanation?: string;
   source?: string;
@@ -565,18 +565,27 @@ export interface QuizResult {
   mistakes: QuizAnswer[];
 }
 
-/** The question being asked, without its answer; a QCM has options and says whether several are right. */
-export interface QuizAsked {
+/** True or false, the chosen options of a QCM, or the text of an open answer. */
+export type QuizValue = boolean | number[] | string;
+
+/** A question being played, without its right answer, with what was answered so far. */
+export interface QuizPlayQuestion {
   id: number;
+  kind: QuizQuestionKind;
   position: number;
   statement: string;
   topic?: string;
+  points: number;
   options?: string[];
+  /** A QCM with several right options. */
   multiple?: boolean;
+  value?: QuizValue;
 }
 
-export interface QuizProgress {
-  attempt: QuizAttempt;
-  next?: QuizAsked;
-  result?: QuizResult;
+export interface QuizPlayState {
+  attempt: Omit<QuizAttempt, "score" | "pending">;
+  quiz: { id: number; title: string; course?: string };
+  questions: QuizPlayQuestion[];
+  currentQuestion?: number;
+  flagged: number[];
 }

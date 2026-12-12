@@ -1,5 +1,5 @@
 /**
- * Calendar, flashcards, corrections and profile from the terminal (used by the heig:* skills). On a computer connected
+ * Calendar, flashcards, corrections, profile and quizzes from the terminal (used by the heig:* skills). On a computer connected
  * to a server (HEIG_REMOTE_URL) everything happens there; otherwise in the local database.
  *
  *   npm run calendar -- [--from D] [--to D] [--kind exam] [--course MAD] [--calendar <id|name>] [--json]   events (default: 14 days)
@@ -19,7 +19,7 @@
  *                      | set <id> --chapter "2. Relations" [--section "Ordre"] [--topic …]   refiles or renames a note
  *                      | file <COURSE> [--all]                               writes its chapter on each note without one (every note with --all)
  *                      | chapters [<COURSE>] [--file chapters.json]   (sets them: { "chapters": [ { "title": "…", "keywords": ["…"] } ] })
- *   npm run quiz -- [list [--course RXI]] | show <id> | create --file quiz.json | play <id> [--shuffle] | result <attempt id> | delete <id>
+ *   npm run quiz -- [list [--course RXI]] | show <id> | create --file quiz.json | play <id> [--shuffle] | result <attempt id> | grading [<attempt id>] | grade <attempt id> --file grades.json | delete <id>
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -29,7 +29,7 @@ import QRCode from "qrcode";
 import { type HeigApi, LocalApi, RemoteApi } from "../src/app/api.js";
 import { reuseClaim } from "../src/app/reuse.js";
 import { chapterLabel, formatProfile, profileSince } from "../src/app/profile.js";
-import { LETTERS, type QuestionInput, lettersOf, parseChoice } from "../src/app/quizzes.js";
+import { type GradeInput, LETTERS, type QuestionInput, formatPoints, gradingText, kindOf, lettersOf, parseChoice } from "../src/app/quizzes.js";
 import { TIME_ZONE } from "../src/dates.js";
 import { migrate, openDb } from "../src/rag/db.js";
 import { RemoteClient } from "../src/remote/client.js";
@@ -354,12 +354,14 @@ async function profile(api: HeigApi): Promise<void> {
 async function quiz(api: HeigApi): Promise<void> {
   type Result = Awaited<ReturnType<HeigApi["finishQuiz"]>>;
   const fmtResult = (r: Result) => {
-    const lines = [`${r.quiz.course ? `${r.quiz.course} · ` : ""}${r.quiz.title}: ${r.attempt.score}/${r.attempt.total}${r.attempt.finishedAt ? "" : " (en cours)"}`];
+    const lines = [`${r.quiz.course ? `${r.quiz.course} · ` : ""}${r.quiz.title}: ${formatPoints(r.attempt.score)}/${formatPoints(r.attempt.maxScore)}${!r.attempt.finishedAt ? " (en cours)" : r.attempt.pending ? ` (provisoire : ${r.attempt.pending} à corriger, quiz -- grading ${r.attempt.id})` : ""}`];
     for (const a of r.answers) {
-      const verdict = a.options
+      const verdict = a.kind === "open"
+        ? a.text === undefined ? "sans réponse" : a.pending ? "à corriger" : `${formatPoints(a.points)}/${formatPoints(a.maxPoints)}`
+        : a.options
         ? `${lettersOf(a.expectedChoice ?? [])}${a.choice === undefined ? ", sans réponse" : a.correct ? "" : `, répondu ${lettersOf(a.choice)}`}`
         : `${a.expected ? "VRAI" : "FAUX"}${a.answer === undefined ? ", sans réponse" : a.correct ? "" : `, répondu ${a.answer ? "vrai" : "faux"}`}`;
-      lines.push(`  ${a.correct ? "✓" : "✗"} ${a.position}. ${a.statement}  [${verdict}]${!a.correct && a.explanation ? `\n      ${a.explanation}${a.source ? ` (${a.source})` : ""}` : ""}`);
+      lines.push(`  ${a.pending ? "…" : a.correct ? "✓" : "✗"} ${a.position}. ${a.statement}  [${verdict}]${a.grading ? `\n      ${a.grading.feedback}` : ""}${!a.correct && !a.pending && a.explanation ? `\n      ${a.explanation}${a.source ? ` (${a.source})` : ""}` : ""}`);
     }
     return lines.join("\n");
   };
@@ -367,12 +369,12 @@ async function quiz(api: HeigApi): Promise<void> {
     case undefined:
     case "list": {
       const quizzes = await api.quizzes(values.course);
-      return out(values.json ? quizzes : quizzes.length === 0 ? "No quizzes." : quizzes.map((q) => `[${q.id}] ${(q.course ?? "").padEnd(6)} ${q.title}${q.kind === "truefalse" ? "" : q.kind === "mcq" ? " (QCM)" : " (vrai/faux et QCM)"}: ${q.questions} questions, ${q.attempts} attempts${q.last ? `, last ${q.last.score}/${q.last.total}` : ""}${q.best ? `, best ${q.best.score}/${q.best.total}` : ""}`).join("\n"));
+      return out(values.json ? quizzes : quizzes.length === 0 ? "No quizzes." : quizzes.map((q) => `[${q.id}] ${(q.course ?? "").padEnd(6)} ${q.title}${q.kind === "truefalse" ? "" : ` (${q.kinds.map((k) => ({ truefalse: "vrai/faux", mcq: "QCM", open: "ouvertes" })[k]).join(", ")})`}: ${q.questions} questions, ${q.attempts} attempts${q.open ? `, in progress ${q.open.answered}/${q.open.total}` : ""}${q.last ? `, last ${formatPoints(q.last.score)}/${formatPoints(q.last.total)}${q.last.pending ? ` (attempt ${q.last.attemptId}: ${q.last.pending} to grade)` : ""}` : ""}${q.best ? `, best ${formatPoints(q.best.score)}/${formatPoints(q.best.total)}` : ""}`).join("\n"));
     }
     case "show": {
       const q = await api.quiz(Number(rest[0]));
       if (!q) throw new Error(`No quiz ${rest[0]}`);
-      return out(values.json ? q : `[${q.id}] ${q.course ? `${q.course} · ` : ""}${q.title}${q.description ? `\n${q.description}` : ""}\n${q.questionList.map((x) => `${x.position}. ${x.statement}${x.options ? `${x.options.map((o, i) => `\n   ${LETTERS[i]}. ${o}`).join("")}\n   → ${lettersOf(x.correct ?? [])}` : ` → ${x.answer ? "VRAI" : "FAUX"}`}${x.explanation ? `\n   ${x.explanation}` : ""}${x.source ? ` (${x.source})` : ""}`).join("\n")}`);
+      return out(values.json ? q : `[${q.id}] ${q.course ? `${q.course} · ` : ""}${q.title}${q.description ? `\n${q.description}` : ""}\n${q.questionList.map((x) => `${x.position}. ${x.statement}${x.options ? `${x.options.map((o, i) => `\n   ${LETTERS[i]}. ${o}`).join("")}\n   → ${lettersOf(x.correct ?? [])}` : kindOf(x) === "open" ? `\n   → (${formatPoints(x.points ?? 1)} pt) ${x.reference}${x.criteria ? ` [${x.criteria}]` : ""}` : ` → ${x.answer ? "VRAI" : "FAUX"}`}${x.explanation ? `\n   ${x.explanation}` : ""}${x.source ? ` (${x.source})` : ""}`).join("\n")}`);
     }
     case "create": {
       const plan = readJsonFile<{ title: string; course?: string; description?: string; questions: QuestionInput[] }>(values.file, "quiz");
@@ -387,8 +389,12 @@ async function quiz(api: HeigApi): Promise<void> {
         while (progress.next) {
           const next = progress.next;
           const head = `${next.position}/${progress.attempt.total}  ${next.statement}`;
-          let answer: boolean | number[] | undefined;
-          if (next.options) {
+          let answer: boolean | number[] | string | undefined;
+          if (next.kind === "open") {
+            const reply = (await rl.question(`${head}\n  votre réponse (${formatPoints(next.points)} pt) / quitter (q) > `)).trim();
+            if (/^q(uit|uitter)?$/i.test(reply)) break;
+            answer = reply || undefined;
+          } else if (next.options) {
             const reply = (await rl.question(`${head}\n${next.options.map((o, i) => `  ${LETTERS[i]}. ${o}`).join("\n")}\n  ${next.multiple ? "lettres, plusieurs réponses (ex. A C)" : "lettre"} / quitter (q) > `)).trim();
             if (/^q(uit|uitter)?$/i.test(reply)) break;
             answer = parseChoice(reply, next.options.length);
@@ -412,10 +418,19 @@ async function quiz(api: HeigApi): Promise<void> {
       if (!r) throw new Error(`No attempt ${rest[0]}`);
       return out(values.json ? r : fmtResult(r));
     }
+    case "grading": {
+      const attempts = await api.quizGradings(rest[0] === undefined ? undefined : Number(rest[0]));
+      return out(values.json ? attempts : attempts.length === 0 ? "No open answer to grade." : attempts.map(gradingText).join("\n\n---\n\n"));
+    }
+    case "grade": {
+      if (!rest[0]) throw new Error("Usage: npm run quiz -- grade <attempt id> --file grades.json");
+      const { grades } = readJsonFile<{ grades: GradeInput[] }>(values.file, "grades");
+      return out(fmtResult(await api.gradeQuiz(Number(rest[0]), grades)));
+    }
     case "delete":
       return out((await api.deleteQuiz(Number(rest[0]))) ? "Quiz deleted." : "No such quiz.");
     default:
-      throw new Error("Usage: npm run quiz -- [list] | show <id> | create --file quiz.json | play <id> [--shuffle] | result <attempt id> | delete <id>");
+      throw new Error("Usage: npm run quiz -- [list] | show <id> | create --file quiz.json | play <id> [--shuffle] | result <attempt id> | grading [<attempt id>] | grade <attempt id> --file grades.json | delete <id>");
   }
 }
 

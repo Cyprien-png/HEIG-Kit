@@ -197,13 +197,29 @@ updates the card's spaced repetition state at once, whether the session is finis
 
 ## Quizzes
 
-Quizzes (`quizzes`, `quiz_questions`) of true/false statements and multiple-choice questions (QCM), freely mixed: the
+Quizzes (`quizzes`, `quiz_questions`) of true/false statements, multiple-choice questions (QCM) and open questions, freely mixed: the
 agent writes them from the course material (`create_quiz`, `heig:quiz` skill). A true/false question has `answer`; a QCM
 has `options` (2 to 8, named A to H) and `correct`, the indexes of the right ones (one or several; the MCP tool and the
-HTTP route also take letters), and is right only when exactly the right options are chosen (`quiz_answers.choice`). The
-student answers one question at a time: on the web app's Quiz page, a statement is a full-screen card swiped right
-(true) or left (false), a QCM a form whose options are ticked with a tap or the letter keys and validated (LaTeX between
-`$…$` is rendered); aloud with a voice assistant through `start_quiz` / `answer_quiz` (the options are read with their
+HTTP route also take letters), and is right only when exactly the right options are chosen (`quiz_answers.choice`). An open question
+has `reference` (the expected answer, never sent to the player before the submission) and `criteria`; every question is
+worth `points` (1 by default).
+
+On the web app an attempt is played through `GET /api/quiz-attempts/:id/play` (every question without its answer, what
+was answered so far, where it was left): a statement is a card swiped right (true) or left (false), a QCM is ticked, an
+open question is a text area (LaTeX between `$…$` is rendered). The questions are visited in any order and can be
+marked; each answer is saved as it is given (`PUT …/answers/:question`, retried when the connection is lost,
+`web/src/lib/quizsave.ts`) and may change until the student submits from the summary page (`POST …/finish`). The last
+question and the marks are kept too (`PUT …/place`), so the attempt is resumed on any device (`open` of the quiz list);
+starting over drops it (`DELETE /api/quiz-attempts/:id`, refused once submitted).
+
+The code grades true/false and QCM answers. **Open answers are graded by the agent**, the server calls no model itself:
+a submitted attempt with `quiz_answers.correct` null shows a provisional score and the sentence to give the AI;
+`list_quiz_gradings` / `grade_quiz` (CLI `quiz -- grading`, `quiz -- grade`; `GET /api/quiz-gradings`,
+`POST /api/quiz-attempts/:id/grades`) give it only those answers and record the points (partial ones allowed), `feedback`
+and `strengths`, refused for any other kind of question; the student is notified once none waits. Answers count in the
+profile once graded, for the part of the points obtained; a provisional score is never the best one.
+
+Quizzes are also played aloud with a voice assistant through `start_quiz` / `answer_quiz` (the options are read with their
 letters, the letters said are passed as `choice`; each call records an answer and returns the next question, the last
 one returns the result as lines to read); or `npm run quiz -- play` in the terminal. An attempt may shuffle the questions (the « Mélanger » switch of the Quiz page, `shuffle` of `start_quiz`,
 `--shuffle` of `play`): the order is kept with the attempt (`question_order`) and the questions are numbered in that order.

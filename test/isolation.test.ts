@@ -4,6 +4,7 @@ import { addEvent, listCalendars, listEvents } from "../src/app/calendar.js";
 import { createCorrection, getCorrection, listCorrections } from "../src/app/corrections.js";
 import { addCards, createDeck, deleteDeck, getDeck, listDecks, review, studyQueue } from "../src/app/flashcards.js";
 import { addNotes, listNotes } from "../src/app/profile.js";
+import { abandonAttempt, createQuiz, finishAttempt, getQuiz, gradeAttempt, pendingGradings, playState, saveAnswer, savePlace, startAttempt } from "../src/app/quizzes.js";
 import { saveSnapshot, latestSnapshot } from "../src/app/snapshots.js";
 import { AccessDenied, type Identity, allowLocalOwner, requireExplicitIdentity, runAs } from "../src/identity.js";
 import type { Db } from "../src/rag/db.js";
@@ -50,6 +51,28 @@ test("personal data of an account does not exist for the others, administrators 
   assert.equal((await runAs(bob, () => db!.query("UPDATE corrections SET title = 'pris' WHERE id = $1", [correction.id]))).rowCount, 0);
   assert.equal((await runAs(bob, () => db!.query("SELECT * FROM corrections WHERE user_id = $1", [alice.id]))).rowCount, 0);
   await assert.rejects(runAs(bob, () => db!.query("INSERT INTO correction_photos (correction_id, file, content_type, bytes) VALUES ($1, 'a.jpg', 'image/jpeg', 1)", [correction.id])), AccessDenied);
+});
+
+test("the answers of a quiz are seen, changed and graded by their account only", async (t) => {
+  if (!db) return t.skip("no local database");
+  const quiz = await runAs(alice, () => createQuiz(db!, { title: "Isolation des essais", course: "MAD" }, [{ statement: "Pourquoi ?", reference: "Parce que." }]));
+  const question = quiz.questionList[0].id;
+  const { attempt } = await runAs(alice, () => startAttempt(db!, quiz.id));
+  await runAs(alice, () => saveAnswer(db!, attempt.id, question, "Ma réponse."));
+  for (const other of [bob, admin]) {
+    assert.equal(await runAs(other, () => playState(db!, attempt.id)), undefined);
+    await assert.rejects(runAs(other, () => saveAnswer(db!, attempt.id, question, "volée")), /No attempt/);
+    await assert.rejects(runAs(other, () => savePlace(db!, attempt.id, { flagged: [question] })), /No attempt/);
+    await assert.rejects(runAs(other, () => finishAttempt(db!, attempt.id)), /No attempt/);
+    assert.equal(await runAs(other, () => abandonAttempt(db!, attempt.id)), false);
+    assert.equal((await runAs(other, () => getQuiz(db!, quiz.id)))!.open, undefined, "the quiz is shared, not its attempts");
+  }
+  await runAs(alice, () => finishAttempt(db!, attempt.id));
+  for (const other of [bob, admin]) {
+    assert.deepEqual(await runAs(other, () => pendingGradings(db!)), []);
+    await assert.rejects(runAs(other, () => gradeAttempt(db!, attempt.id, [{ questionId: question, points: 1, feedback: "." }])), /No attempt/);
+  }
+  assert.equal((await runAs(alice, () => pendingGradings(db!))).length, 1);
 });
 
 test("each account has its own calendars and events", async (t) => {

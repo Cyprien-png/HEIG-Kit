@@ -99,6 +99,9 @@ export interface HeigApi {
   answerQuiz(attemptId: number, answer: quizzes.QuizAnswerValue, questionId?: number): Promise<QuizAnswered>;
   finishQuiz(attemptId: number): Promise<QuizResult>;
   quizResult(attemptId: number): Promise<QuizResult | undefined>;
+  /** Submitted attempts whose open answers wait for the agent's grade. */
+  quizGradings(attemptId?: number): Promise<QuizResult[]>;
+  gradeQuiz(attemptId: number, grades: quizzes.GradeInput[]): Promise<QuizResult>;
 
   /** The generated documents and videos with their course and tags (on the server when remote). */
   library(keywords?: string[]): Promise<LibraryItem[]>;
@@ -295,6 +298,12 @@ export class LocalApi implements HeigApi {
   async quizResult(attemptId: number) {
     return json(await quizzes.attemptResult(this.db, attemptId));
   }
+  async quizGradings(attemptId?: number) {
+    return json(await quizzes.pendingGradings(this.db, attemptId));
+  }
+  async gradeQuiz(attemptId: number, grades: quizzes.GradeInput[]) {
+    return json(await quizzes.gradeAttempt(this.db, attemptId, grades));
+  }
 
   async library(keywords: string[] = []) {
     return library.annotatedLibrary(this.db, keywords);
@@ -474,13 +483,19 @@ export class RemoteApi implements HeigApi {
     return this.client.post<QuizProgress>(`/api/quizzes/${quizId}/attempts`, { mode, shuffle });
   }
   answerQuiz(attemptId: number, answer: quizzes.QuizAnswerValue, questionId?: number) {
-    return this.client.post<QuizAnswered>(`/api/quiz-attempts/${attemptId}/answers`, typeof answer === "boolean" ? { answer, questionId } : { choice: answer, questionId });
+    return this.client.post<QuizAnswered>(`/api/quiz-attempts/${attemptId}/answers`, typeof answer === "boolean" ? { answer, questionId } : typeof answer === "string" ? { text: answer, questionId } : { choice: answer, questionId });
   }
   finishQuiz(attemptId: number) {
     return this.client.post<QuizResult>(`/api/quiz-attempts/${attemptId}/finish`);
   }
   async quizResult(attemptId: number) {
     return this.client.get<QuizResult>(`/api/quiz-attempts/${attemptId}`).catch((e) => (notFound(e) ? undefined : Promise.reject(e)));
+  }
+  async quizGradings(attemptId?: number) {
+    return (await this.client.get<{ attempts: QuizResult[] }>(`/api/quiz-gradings${qs({ attempt: attemptId === undefined ? undefined : String(attemptId) })}`)).attempts;
+  }
+  gradeQuiz(attemptId: number, grades: quizzes.GradeInput[]) {
+    return this.client.post<QuizResult>(`/api/quiz-attempts/${attemptId}/grades`, { grades });
   }
 
   async library(keywords: string[] = []) {

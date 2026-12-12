@@ -49,7 +49,7 @@ export const TABS: NavItem[] = [
 /** What the Révision and Études hubs lead to (also the sections of the desktop sidebar). */
 export const REVISION: NavItem[] = [
   { to: "/cards", label: "Cartes", icon: RectangleStackIcon, hint: "Répétition espacée, recto-verso" },
-  { to: "/quiz", label: "Quiz", icon: QuestionMarkCircleIcon, hint: "Vrai ou faux, à glisser" },
+  { to: "/quiz", label: "Quiz", icon: QuestionMarkCircleIcon, hint: "Vrai/faux, QCM et questions ouvertes" },
   { to: "/exams", label: "Tests blancs", icon: ClipboardDocumentCheckIcon, hint: "TE blancs par cours, faits ou à faire, notes" },
   { to: "/past-exams", label: "Anciens TE", icon: ArchiveBoxIcon, hint: "Les TE des années précédentes, par branche et année" },
   { to: "/courses", label: "Cours", icon: Squares2X2Icon, hint: "Supports indexés et recherche" },
