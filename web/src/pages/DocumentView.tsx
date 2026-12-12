@@ -3,9 +3,10 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { CourseChip } from "../components/CourseChip";
 import { Markdown } from "../components/Markdown";
-import { PdfReader } from "../components/PdfReader";
+import { PdfReader } from "../lib/pdf";
 import { Badge, Button, Card, ErrorBox, Input, Loading, PageHeader, Segmented } from "../components/ui";
 import { useApi } from "../lib/api";
+import { reportActivity } from "../lib/revision";
 import type { DocumentText } from "../lib/types";
 import { DOC_TYPE_LABEL } from "./Courses";
 
@@ -35,6 +36,8 @@ export function DocumentView() {
   useEffect(() => {
     fetch(fileUrl, { method: "HEAD", credentials: "same-origin" }).then((r) => setHasFile(r.ok && (r.headers.get("content-type") ?? "").includes("pdf"))).catch(() => setHasFile(false));
   }, [fileUrl]);
+
+  useEffect(() => reportActivity(`course:${id}`, "opened"), [id]);
 
   const pages = useMemo(() => {
     const text = doc.data?.text ?? "";
@@ -72,7 +75,7 @@ export function DocumentView() {
         }
       />
       {viewMode === "pdf" ? (
-        <PdfReader url={fileUrl} title={d.title} downloadUrl={fileUrl} initialPage={page} />
+        <PdfReader source={fileUrl} title={d.title} downloadUrl={fileUrl} initialPage={page} />
       ) : (
         <div className="space-y-3">
           <div className="flex items-center gap-2">

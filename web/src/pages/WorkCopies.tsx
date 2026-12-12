@@ -4,14 +4,11 @@ import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { CourseChip } from "../components/CourseChip";
 import { type FilterSpec, FilterBar, FilteredGroups, useFilterState, useFiltered } from "../components/ListFilters";
-import { PdfReader, type PdfInfo } from "../components/PdfReader";
 import { Badge, Button, Card, Empty, ErrorBox, IconButton, Loading, PageHeader } from "../components/ui";
 import { ApiError, api, useApi } from "../lib/api";
-import { countAnnotated } from "../lib/annotations";
 import { dateTime, relative } from "../lib/format";
-import { renderPageImage } from "../lib/pdf";
+import { type PdfInfo, PdfReader, countAnnotated, renderPageImage, useAnnotations } from "../lib/pdf";
 import type { Correction, Workcopy } from "../lib/types";
-import { useAnnotations } from "../lib/useAnnotations";
 import { makeCopy } from "../lib/workcopies";
 
 const SPEC: FilterSpec<Workcopy> = {
@@ -21,6 +18,10 @@ const SPEC: FilterSpec<Workcopy> = {
   date: (c) => c.updatedAt,
   categories: (c) => [c.submittedAt ? "envoyée" : "en cours", c.correctionId && "corrigée", c.exam?.startsWith("exam:") ? "ancien TE" : c.exam ? "test blanc" : undefined, c.annotatedPages === 0 && "vierge"],
   kinds: ["en cours", "envoyée", "corrigée", "test blanc", "ancien TE", "vierge"],
+  families: [
+    { label: "État", all: "Tous les états", options: ["en cours", "envoyée", "corrigée", "vierge"] },
+    { label: "Origine", all: "Toutes les origines", options: ["test blanc", "ancien TE"] },
+  ],
 };
 
 /** The copies of PDFs the student fills in on the web app. */
@@ -216,7 +217,7 @@ function Editor({ copy, reload }: { copy: Workcopy; reload: () => Promise<void> 
     <>
       <PdfReader
         overlay
-        url={`/api/workcopies/${copy.id}/source`}
+        source={`/api/workcopies/${copy.id}/source`}
         title={copy.title}
         onClose={() => void close()}
         onLoaded={onLoaded}

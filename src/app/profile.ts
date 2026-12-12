@@ -356,11 +356,13 @@ export function sectionOfAnswer(answer: Pick<QuizAnswer, "section" | "topic" | "
   return chapter.sections.find((x) => x.keywords.some((k) => statement.includes(words(k))));
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 /**
  * The status of each chapter of a course from its open notes, severity-weighted, and from the last attempt of each quiz
  * (one point for or against the chapter per answer); chapters without any are unassessed.
  */
-export function chapterSummaries(chapters: Chapter[], notes: Pick<NoteInput, "chapter" | "section" | "topic" | "kind" | "severity">[], answers: Pick<QuizAnswer, "chapter" | "section" | "topic" | "statement" | "source" | "correct">[] = []): { chapters: ChapterSummary[]; unassigned: string[] } {
+export function chapterSummaries(chapters: Chapter[], notes: Pick<NoteInput, "chapter" | "section" | "topic" | "kind" | "severity">[], answers: Pick<QuizAnswer, "chapter" | "section" | "topic" | "statement" | "source" | "correct" | "credit">[] = []): { chapters: ChapterSummary[]; unassigned: string[] } {
   const blank = () => ({ pos: 0, neg: 0, strengths: 0, weaknesses: 0, mistakes: 0, quizCorrect: 0, quizWrong: 0, topics: new Set<string>() });
   type Tally = ReturnType<typeof blank>;
   const tally = new Map(chapters.map((c) => [c.id, { own: blank(), sections: new Map(c.sections.map((x) => [x.position, blank()])), unsectioned: new Set<string>() }]));
@@ -372,13 +374,12 @@ export function chapterSummaries(chapters: Chapter[], notes: Pick<NoteInput, "ch
     const section = sectionOfAnswer(a, chapter);
     for (const x of [t.own, section && t.sections.get(section.position)]) {
       if (!x) continue;
-      if (a.correct) {
-        x.pos += 1;
-        x.quizCorrect++;
-      } else {
-        x.neg += 1;
-        x.quizWrong++;
-      }
+      // An open answer can be partly right: its credit goes to both sides.
+      const credit = a.credit ?? (a.correct ? 1 : 0);
+      x.pos += credit;
+      x.neg += 1 - credit;
+      x.quizCorrect = round2(x.quizCorrect + credit);
+      x.quizWrong = round2(x.quizWrong + 1 - credit);
     }
   }
   for (const n of notes) {
@@ -453,7 +454,7 @@ export interface ProfileSummary {
 export interface CourseScore {
   /** Corrected exercises: one point each, half for a partial one, and how many there are. */
   exercises: { credit: number; total: number };
-  /** Quiz answers of the last attempt of each quiz: right ones and how many there are. */
+  /** Quiz answers of the last attempt of each quiz: right ones (a partly right open answer for its part) and how many there are. */
   quiz: { correct: number; total: number };
   /** Success, 0 to 1, over exercises and answers together. */
   ratio: number;
@@ -462,9 +463,9 @@ export interface CourseScore {
 }
 
 /** The grade of a course from its corrected exercises (one point each, half for a partial) and its quiz answers (one each); undefined without any. */
-export function courseScore(verdicts: { correct: number; partial: number; wrong: number; missing: number } | undefined, answers: Pick<QuizAnswer, "correct">[]): CourseScore | undefined {
+export function courseScore(verdicts: { correct: number; partial: number; wrong: number; missing: number } | undefined, answers: Pick<QuizAnswer, "correct" | "credit">[]): CourseScore | undefined {
   const exercises = verdicts ? { credit: verdicts.correct + verdicts.partial / 2, total: verdicts.correct + verdicts.partial + verdicts.wrong + verdicts.missing } : { credit: 0, total: 0 };
-  const quiz = { correct: answers.filter((a) => a.correct).length, total: answers.length };
+  const quiz = { correct: round2(answers.reduce((sum, a) => sum + (a.credit ?? (a.correct ? 1 : 0)), 0)), total: answers.length };
   const total = exercises.total + quiz.total;
   if (total === 0) return undefined;
   const ratio = (exercises.credit + quiz.correct) / total;

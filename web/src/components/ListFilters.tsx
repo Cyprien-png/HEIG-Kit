@@ -1,7 +1,7 @@
 import { MagnifyingGlassIcon } from "@heroicons/react/24/outline";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { CourseChip } from "./CourseChip";
-import { Badge, Input, Segmented, cx } from "./ui";
+import { Badge, Input, Segmented, Select, cx } from "./ui";
 
 /** How a list is ordered: in groups (by course unless the page says otherwise), newest or oldest first, or by name. */
 export type SortKey = "group" | "recent" | "oldest" | "name";
@@ -22,6 +22,21 @@ export interface FilterSpec<T> {
   group?: { label: string; key: (t: T) => string; order?: string[]; heading?: (key: string, items: T[]) => ReactNode };
   /** Hide the course chips (a list of courses, for instance). */
   courseChips?: boolean;
+  /**
+   * The drop-downs of the filter bar, one per family of categories that do not mix (a type, a state, a result…).
+   * Left out: one drop-down « Type » made of `kinds`. Categories of no family go to a last drop-down, the topics.
+   */
+  families?: Family[];
+  topicsLabel?: string;
+  topicsAll?: string;
+}
+
+export interface Family {
+  label: string;
+  /** The option that removes the filter: « Tous les types ». */
+  all: string;
+  /** Its categories, in the order shown; or what tells them from the others when they are not known in advance (years). */
+  options: readonly string[] | ((category: string) => boolean);
 }
 
 export interface FilterState {
@@ -35,8 +50,11 @@ export const NO_COURSE = "–";
 const fold = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 const byName = (a: string, b: string) => a.localeCompare(b, "fr", { numeric: true, sensitivity: "base" });
 
-function loadFilters(storageKey: string, defaultSort: SortKey): FilterState {
-  const fallback: FilterState = { q: "", sort: defaultSort, tags: [] };
+/** The category of what the account made itself: ticked by default on the lists of shared items. */
+export const MINE = "créés par moi";
+
+function loadFilters(storageKey: string, defaultSort: SortKey, defaultTags: string[]): FilterState {
+  const fallback: FilterState = { q: "", sort: defaultSort, tags: defaultTags };
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null") as Partial<FilterState> | null;
     return saved ? { ...fallback, ...saved, tags: Array.isArray(saved.tags) ? saved.tags : [] } : fallback;
@@ -46,9 +64,9 @@ function loadFilters(storageKey: string, defaultSort: SortKey): FilterState {
 }
 
 /** The filters of a page, kept while the student opens an item and comes back (same tab). */
-export function useFilterState(key: string, defaultSort: SortKey = "group"): [FilterState, (patch: Partial<FilterState>) => void] {
+export function useFilterState(key: string, defaultSort: SortKey = "group", defaultTags: string[] = []): [FilterState, (patch: Partial<FilterState>) => void] {
   const storageKey = `heig-filters:${key}`;
-  const [entry, setEntry] = useState(() => ({ key: storageKey, state: loadFilters(storageKey, defaultSort) }));
+  const [entry, setEntry] = useState(() => ({ key: storageKey, state: loadFilters(storageKey, defaultSort, defaultTags) }));
   const update = useCallback(
     (patch: Partial<FilterState>) =>
       setEntry((current) => {
@@ -64,7 +82,7 @@ export function useFilterState(key: string, defaultSort: SortKey = "group"): [Fi
   );
   // Another page of the same kind (another course): its own filters.
   if (entry.key !== storageKey) {
-    const next = { key: storageKey, state: loadFilters(storageKey, defaultSort) };
+    const next = { key: storageKey, state: loadFilters(storageKey, defaultSort, defaultTags) };
     setEntry(next);
     return [next.state, update];
   }
@@ -90,7 +108,9 @@ export function useFiltered<T>(items: T[], spec: FilterSpec<T>, state: FilterSta
     const courses = spec.course ? [...new Set(items.map((t) => courseOf(spec, t)))].sort(courseOrder) : [];
     const kinds = spec.kinds ?? [];
     const rank = (c: string) => (kinds.includes(c) ? kinds.indexOf(c) : kinds.length);
-    const categories = [...new Set(items.flatMap((t) => categoriesOf(spec, t)))].sort((a, b) => rank(a) - rank(b) || byName(a, b));
+    // Offered: what the items of the selected course carry, so that a drop-down never proposes a topic of another course.
+    const offered = state.course ? items.filter((t) => courseOf(spec, t) === state.course) : items;
+    const categories = [...new Set(offered.flatMap((t) => categoriesOf(spec, t)))].sort((a, b) => rank(a) - rank(b) || byName(a, b));
     const words = spec.serverSearch ? [] : fold(state.q).split(/\s+/).filter(Boolean);
     const list = items.filter((t) => {
       if (state.course && courseOf(spec, t) !== state.course) return false;
@@ -126,10 +146,22 @@ export function FilterBar<T>({ spec, state, set, filtered, placeholder = "Cherch
   sorts.push({ value: "name", label: "A–Z" });
   const sort = sorts.some((s) => s.value === state.sort) ? state.sort : sorts[0].value;
   const showCourses = spec.courseChips !== false && filtered.courses.length > 1;
-  const toggle = (tag: string) => set({ tags: state.tags.includes(tag) ? state.tags.filter((t) => t !== tag) : [...state.tags, tag] });
   // A selected filter stays visible even when nothing carries it any more, so it can be removed.
   const categories = [...filtered.categories, ...state.tags.filter((t) => !filtered.categories.includes(t))];
   const courses = state.course && !filtered.courses.includes(state.course) ? [...filtered.courses, state.course] : filtered.courses;
+  // One drop-down per family of categories (never a type next to a result in the same list), then the topics.
+  const declared: Family[] = spec.families ?? [{ label: "Type", all: "Tous les types", options: (spec.kinds ?? []).filter((k) => k !== MINE) }];
+  const belongs = (f: Family, c: string) => c !== MINE && (typeof f.options === "function" ? f.options(c) : f.options.includes(c));
+  const order = (f: Family) => (a: string, b: string) => (typeof f.options === "function" ? byName(b, a) : f.options.indexOf(a) - f.options.indexOf(b));
+  const families = [
+    ...declared.map((f) => ({ label: f.label, all: f.all, options: categories.filter((c) => belongs(f, c)).sort(order(f)) })),
+    { label: spec.topicsLabel ?? "Catégorie", all: spec.topicsAll ?? "Toutes les catégories", options: categories.filter((c) => c !== MINE && !declared.some((f) => belongs(f, c))) },
+  ].filter((f) => f.options.length > 0);
+  const hasMine = categories.includes(MINE);
+  /** Replaces what is selected among `options` by `tag` (or by nothing). */
+  const choose = (options: string[], tag: string) => set({ tags: [...state.tags.filter((t) => !options.includes(t)), ...(tag ? [tag] : [])] });
+  const chosen = (options: string[]) => state.tags.find((t) => options.includes(t)) ?? "";
+  const select = "h-8 max-w-[14rem] text-xs";
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -137,30 +169,42 @@ export function FilterBar<T>({ spec, state, set, filtered, placeholder = "Cherch
           <MagnifyingGlassIcon className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
           <Input type="search" value={state.q} onChange={(e) => set({ q: e.target.value })} placeholder={placeholder} className="pl-9" />
         </div>
-        {extra}
         {sorts.length > 1 && <Segmented size="sm" value={sort} onChange={(v) => set({ sort: v })} options={sorts} />}
       </div>
-      {(showCourses || categories.length > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {showCourses &&
-            courses.map((c) => (
-              <button key={c} onClick={() => set({ course: state.course === c ? undefined : c })} className={cx("rounded-md ring-offset-1 ring-offset-canvas transition", state.course === c ? "ring-2 ring-accent" : "opacity-80 hover:opacity-100")} aria-pressed={state.course === c}>
-                {c === NO_COURSE ? <Badge>sans cours</Badge> : <CourseChip code={c} link={false} />}
-              </button>
-            ))}
-          {showCourses && categories.length > 0 && <span className="w-px h-4 bg-line mx-1" />}
-          {categories.map((t) => (
-            <button key={t} onClick={() => toggle(t)} aria-pressed={state.tags.includes(t)} className="transition hover:opacity-100">
-              <Badge tone={state.tags.includes(t) ? "accent" : "neutral"} className={cx("normal-case tracking-normal text-xs", spec.kinds && !spec.kinds.includes(t) && !state.tags.includes(t) && "bg-transparent border border-line")}>
-                {t}
-              </Badge>
-            </button>
+      {(hasMine || families.length > 0 || extra) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {hasMine && (
+            <Select aria-label="Auteur" className={cx(select, state.tags.includes(MINE) && "ring-1 ring-accent font-medium")} value={chosen([MINE])} onChange={(e) => choose([MINE], e.target.value)}>
+              <option value="">Tous les auteurs</option>
+              <option value={MINE}>Créés par moi</option>
+            </Select>
+          )}
+          {extra}
+          {families.map((f) => (
+            <Select key={f.label} aria-label={f.label} className={cx(select, chosen(f.options) && "ring-1 ring-accent font-medium")} value={chosen(f.options)} onChange={(e) => choose(f.options, e.target.value)}>
+              <option value="">{f.all}</option>
+              {f.options.map((o) => (
+                <option key={o} value={o}>
+                  {o.charAt(0).toUpperCase() + o.slice(1)}
+                </option>
+              ))}
+            </Select>
           ))}
           {(state.course || state.tags.length > 0 || state.q) && (
             <button onClick={() => set({ course: undefined, tags: [], q: "" })} className="text-xs text-ink-3 hover:text-ink ml-1">
               Effacer
             </button>
           )}
+        </div>
+      )}
+      {showCourses && (
+        <div className="flex flex-wrap items-center gap-2">
+          {courses.map((c) => (
+            // inline-flex: the button takes the exact shape of the chip, and so does its ring.
+            <button key={c} onClick={() => set({ course: state.course === c ? undefined : c })} className={cx("inline-flex rounded-md transition", state.course === c ? "ring-2 ring-accent ring-offset-2 ring-offset-canvas" : "opacity-80 hover:opacity-100")} aria-pressed={state.course === c}>
+              {c === NO_COURSE ? <Badge>sans cours</Badge> : <CourseChip code={c} link={false} />}
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -188,6 +232,19 @@ export function FilteredGroups<T>({ spec, filtered, grid, children }: { spec: Fi
           <div className={grid}>{group.items.map(children)}</div>
         </section>
       ))}
+    </div>
+  );
+}
+
+/** The list only shows what the account made, and it made nothing yet: the way to what the class shared. */
+export function NothingOfMine({ show }: { show: () => void }) {
+  return (
+    <div className="rounded-2xl border border-dashed border-line px-6 py-10 text-center">
+      <p className="font-medium">Vous n'avez encore rien créé ici</p>
+      <p className="text-sm text-ink-2 mt-1">La liste montre par défaut ce que vous avez créé. Ce que les autres comptes ont partagé est juste derrière.</p>
+      <button onClick={show} className="mt-4 inline-flex items-center rounded-lg border border-line-strong px-3 py-1.5 text-sm font-medium hover:bg-surface-2">
+        Voir tout ce qui est partagé
+      </button>
     </div>
   );
 }

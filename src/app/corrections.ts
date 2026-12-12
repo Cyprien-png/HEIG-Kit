@@ -2,11 +2,14 @@
  * Corrections of the student's handwritten work: a correction is created by the agent, photographed from a phone
  * (capture link), then transcribed and corrected by the agent into a structured result shown on the web (docs/app.md).
  */
+import { currentIdentity } from "../identity.js";
+import { notify } from "./notify.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "../paths.js";
 import type { Db } from "../rag/db.js";
+import { recordActivity, releaseEvidence } from "./revisiontrack.js";
 
 export type CorrectionState = "capture" | "received" | "corrected";
 export type Verdict = "correct" | "partial" | "wrong" | "missing";
@@ -21,6 +24,8 @@ export interface CorrectedExercise {
   answer: string;
   verdict: Verdict;
   points?: { obtained: number; total: number };
+  /** What is right in the student's work: the steps, ideas and results to keep. */
+  strengths?: string;
   /** What is wrong and how it should have been done; the full correction. */
   feedback: string;
   /** The correct solution, step by step. */
@@ -119,6 +124,8 @@ export interface CorrectionInput {
   exam?: string;
   /** Default true: set false for work that must not change the profile. */
   affectsProfile?: boolean;
+  /** The activity of a revision plan this work answers (src/app/revision.ts). */
+  planItem?: number;
 }
 
 export interface CorrectionPatch {
@@ -128,6 +135,14 @@ export interface CorrectionPatch {
   notes?: string | null;
   exam?: string | null;
   affectsProfile?: boolean;
+  planItem?: number;
+}
+
+/** Moves the revision plan as far as this work got; without an activity named, the one opening the same exam. */
+async function track(db: Db, c: Correction | undefined, planItem?: number): Promise<void> {
+  if (!c || (c.state === "capture" && planItem === undefined)) return;
+  const state = { capture: "in_progress", received: "submitted", corrected: "done" } as const;
+  await recordActivity(db, { state: state[c.state], refs: [c.exam], evidence: `correction:${c.id}`, itemId: planItem });
 }
 
 const EXAM_KEY = /^(document:[^/\\]{1,200}|exam:[^\\]{1,300})$/;
@@ -143,7 +158,9 @@ export function checkExam(exam: string | null | undefined): string | null | unde
 export async function createCorrection(db: Db, input: CorrectionInput = {}): Promise<Correction> {
   const id = randomUUID();
   await db.query("INSERT INTO corrections (id, title, course, topic, notes, exam, affects_profile) VALUES ($1, $2, $3, $4, $5, $6, $7)", [id, input.title?.trim() || PENDING_TITLE, input.course ?? null, input.topic ?? null, input.notes ?? null, checkExam(input.exam) ?? null, input.affectsProfile !== false]);
-  return (await getCorrection(db, id))!;
+  const created = (await getCorrection(db, id))!;
+  await track(db, created, input.planItem);
+  return created;
 }
 
 export async function listCorrections(db: Db, options: { course?: string; state?: CorrectionState; exam?: string; limit?: number } = {}): Promise<Correction[]> {
@@ -175,12 +192,17 @@ export async function updateCorrection(db: Db, id: string, patch: CorrectionPatc
        updated_at = now() WHERE id = $1`,
     [id, patch.title ?? null, patch.course !== undefined, patch.course ?? null, patch.topic !== undefined, patch.topic ?? null, patch.notes !== undefined, patch.notes ?? null, exam !== undefined, exam ?? null, patch.affectsProfile ?? null],
   );
-  return getCorrection(db, id);
+  const updated = await getCorrection(db, id);
+  if (exam || patch.planItem !== undefined) await track(db, updated, patch.planItem);
+  return updated;
 }
 
 export async function deleteCorrection(db: Db, id: string): Promise<boolean> {
   const deleted = (await db.query("DELETE FROM corrections WHERE id = $1", [id])).rowCount === 1;
-  if (deleted) rmSync(correctionsDir(id), { recursive: true, force: true });
+  if (deleted) {
+    rmSync(correctionsDir(id), { recursive: true, force: true });
+    await releaseEvidence(db, `correction:${id}`);
+  }
   return deleted;
 }
 
@@ -262,7 +284,9 @@ export async function markSent(db: Db, id: string): Promise<Correction | undefin
   if (!correction) return undefined;
   if (correction.photos.length === 0) throw new Error("Add at least one photo before sending");
   await db.query("UPDATE corrections SET state = 'received', sent_at = now(), updated_at = now() WHERE id = $1 AND state = 'capture'", [id]);
-  return getCorrection(db, id);
+  const sent = await getCorrection(db, id);
+  await track(db, sent);
+  return sent;
 }
 
 /** Checks a result written by the agent; throws a readable message on anything missing. */
@@ -294,6 +318,7 @@ export function validateResult(value: unknown): CorrectionResult {
       answer: str("answer", true)!,
       verdict,
       points: points ? { obtained: points.obtained as number, total: points.total as number } : undefined,
+      strengths: str("strengths"),
       feedback: str("feedback", true)!,
       solution: str("solution"),
       cause: str("cause"),
@@ -322,8 +347,16 @@ function parseRegions(value: unknown, i: number): CorrectedExercise["regions"] {
 
 export async function submitResult(db: Db, id: string, value: unknown): Promise<Correction | undefined> {
   const result = validateResult(value);
+  const before = (await db.query<{ state: CorrectionState }>("SELECT state FROM corrections WHERE id = $1", [id])).rows[0]?.state;
   const { rowCount } = await db.query("UPDATE corrections SET result = $2, state = 'corrected', corrected_at = now(), updated_at = now() WHERE id = $1", [id, JSON.stringify(result)]);
-  return rowCount === 1 ? getCorrection(db, id) : undefined;
+  if (rowCount !== 1) return undefined;
+  const correction = await getCorrection(db, id);
+  await track(db, correction);
+  // Told once, when the work becomes corrected: not again when the agent amends its result.
+  if (correction && before !== "corrected") {
+    notify(currentIdentity()?.id, { kind: "correction", title: "Votre correction est prête", body: [correction.course, correction.title].filter(Boolean).join(" · "), url: `/corrections/${id}`, tag: `correction-${id}` });
+  }
+  return correction;
 }
 
 /** Share of correct, partial and wrong exercises over corrected work, per course. */

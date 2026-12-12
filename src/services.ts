@@ -2,10 +2,12 @@
  * What HEIG-Kit can do, shared by the command line (src/cli.ts) and the MCP server (src/mcp/host.ts): logins with
  * the saved session and two-step login codes, timetables, GAPS and Cyberlearn information, knowledge base queries.
  */
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { type Credentials, MfaRequiredError } from "./auth/eduid.js";
-import { loadConfig } from "./config.js";
+import { campusAccess, campusFiles } from "./campus.js";
 import { CyberlearnClient, InvalidTokenError } from "./cyberlearn/client.js";
 import { TIME_ZONE, addDays, isoDate, startOfDay } from "./dates.js";
 import { findCourse, renderCourse, renderCourseList } from "./courses.js";
@@ -16,25 +18,17 @@ import { renderAbsences, renderEntities, renderGrades, renderPlan } from "./gaps
 import { fetchSheet } from "./gaps/sheets.js";
 import { fetchStudentRecord } from "./gaps/student.js";
 import { type Page, Session } from "./http.js";
+import { readSecretFile, writeSecretFile } from "./secretfile.js";
 import { CACHE_DIR } from "./paths.js";
 import { type KnowledgeBase, LocalKnowledge, RemoteKnowledge } from "./app/knowledge.js";
 import { openDb } from "./rag/db.js";
 import { formatDocuments, formatResults } from "./rag/search.js";
+import { CyberlearnSource } from "./rag/sources/cyberlearn.js";
 import { RemoteClient } from "./remote/client.js";
 import type { ColorMode } from "./render.js";
 import { renderWeekTable, scheduleCourses, startOfWeek } from "./table.js";
 
-export const CACHE_FILE = `${CACHE_DIR}/schedule.json`;
-
 export const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
-
-export const SESSION_FILE = `${CACHE_DIR}/session.json`;
-
-/** edu-ID two-step login page of a login waiting for a code, resumed by `--mfa-code`. */
-export const PENDING_MFA_FILE = `${CACHE_DIR}/mfa-pending.json`;
-
-/** Cyberlearn mobile app token, valid until revoked: grants access to the account like a password. */
-export const CYBERLEARN_TOKEN_FILE = `${CACHE_DIR}/cyberlearn-token.json`;
 
 /** Overdue activities stay listed this long after their due date. */
 export const OVERDUE_WINDOW_DAYS = 30;
@@ -52,14 +46,13 @@ export async function loadSchedule(refresh: boolean, debug: boolean, mfaCode?: s
 
   const gaps = await loginGaps(debug, mfaCode);
   const cache = { fetchedAt: new Date().toISOString(), lessons: await gaps.fetchSchedule() };
-  await mkdir(CACHE_DIR, { recursive: true });
-  await writeFile(CACHE_FILE, JSON.stringify(cache, null, 2));
+  await writeSecretFile(campusFiles().schedule, JSON.stringify(cache, null, 2));
   return cache;
 }
 
 export function loginGaps(debug: boolean, mfaCode?: string): Promise<GapsClient> {
   return withLogin(debug, mfaCode, async (session, creds, resumeFrom) => {
-    const client = new GapsClient(session, loadConfig().gapsStudentId);
+    const client = new GapsClient(session, campusAccess().gapsStudentId);
     await client.login(creds, resumeFrom);
     return client;
   });
@@ -185,13 +178,19 @@ export async function knowledgeBase(args: string[], course?: string, docType?: s
         await writeFile(file, image);
         return file;
       }
+      case "pages": {
+        if (!rest[0]) throw new Error("Usage: npm run kb -- pages <document-id>");
+        const doc = await kb.document(Number(rest[0]));
+        if (!doc) return `Document ${rest[0]} not found.`;
+        return (await originalPages(Number(rest[0]), doc.course, doc.url)).join("\n");
+      }
       case "courses":
         return JSON.stringify(await kb.courses(), null, 2);
       case "documents":
         if (!rest[0]) throw new Error("Usage: npm run kb -- documents <course>");
         return formatDocuments(await kb.documents(rest[0], docType)) || `No documents for ${rest[0]}.`;
       default:
-        throw new Error("Usage: npm run kb -- search|exercise|document|figure|courses|documents …");
+        throw new Error("Usage: npm run kb -- search|exercise|document|figure|pages|courses|documents …");
     }
   } catch (error) {
     if (error instanceof Error && /ECONNREFUSED/.test(error.message)) {
@@ -201,6 +200,28 @@ export async function knowledgeBase(args: string[], course?: string, docType?: s
   } finally {
     await close();
   }
+}
+
+/**
+ * The pages of the original of a Cyberlearn document as images, for what its extracted text loses (formulas, layout):
+ * the PDF is downloaded again from Cyberlearn into the cache and rendered with poppler's pdftoppm.
+ */
+async function originalPages(id: number, course: string | null | undefined, url: string | null | undefined): Promise<string[]> {
+  if (!course || !url || !/cyberlearn/.test(url)) throw new Error(`Document ${id} is not a Cyberlearn file: its original cannot be fetched.`);
+  const folder = path.join(CACHE_DIR, "pages", String(id));
+  const pdf = path.join(folder, "original.pdf");
+  const codes = scheduleCourses((await readCache())?.lessons ?? []);
+  const bytes = await withCyberlearn(false, undefined, async (client) => {
+    const found = (await new CyberlearnSource(client, codes, { only: [course] }).list()).find((d) => d.url === url && /\.pdf$/i.test(d.filename));
+    return found?.load();
+  });
+  if (!bytes) throw new Error(`No PDF behind document ${id} on Cyberlearn (${url}).`);
+  await rm(folder, { recursive: true, force: true });
+  await mkdir(folder, { recursive: true });
+  await writeFile(pdf, bytes);
+  const run = spawnSync("pdftoppm", ["-r", "110", "-png", pdf, path.join(folder, "p")], { encoding: "utf-8" });
+  if (run.error || run.status !== 0) throw new Error(`pdftoppm failed (install poppler: brew install poppler / apt install poppler-utils): ${run.error?.message ?? run.stderr}`);
+  return (await readdir(folder)).filter((name) => name.endsWith(".png")).sort((a, b) => parseInt(a.slice(2)) - parseInt(b.slice(2))).map((name) => path.join(folder, name));
 }
 
 /** Runs `use` with a Cyberlearn client, reusing the saved app token and logging in again when it is missing or expired. */
@@ -221,14 +242,13 @@ export async function withCyberlearn<T>(
   const client = await withLogin(debug, mfaCode, (session, creds, resumeFrom) =>
     CyberlearnClient.login(session, creds, resumeFrom),
   );
-  await mkdir(CACHE_DIR, { recursive: true });
-  await writeFile(CYBERLEARN_TOKEN_FILE, JSON.stringify({ token: client.apiToken }), { mode: 0o600 });
+  await writeSecretFile(campusFiles().cyberlearnToken, JSON.stringify({ token: client.apiToken }));
   return use(client);
 }
 
 export async function readCyberlearnToken(): Promise<string | undefined> {
   try {
-    return (JSON.parse(await readFile(CYBERLEARN_TOKEN_FILE, "utf-8")) as { token: string }).token;
+    return (JSON.parse(await readSecretFile(campusFiles().cyberlearnToken)) as { token: string }).token;
   } catch {
     return undefined;
   }
@@ -243,11 +263,23 @@ export async function withLogin<T>(
   mfaCode: string | undefined,
   login: (session: Session, creds: Credentials, resumeFrom?: Page) => Promise<T>,
 ): Promise<T> {
-  const session = await Session.open({ cookieFile: SESSION_FILE, debugDir: debug ? `${CACHE_DIR}/debug` : undefined });
-  const creds = { ...loadConfig(), otp: async () => mfaCode ?? (await askMfaCode()) };
+  // The account is the one of the current request, for the whole login: files and credentials go together.
+  const access = campusAccess();
+  const files = campusFiles(access);
+  const session = await Session.open({ cookieFile: files.session, debugDir: debug ? files.debug : undefined });
+  // Read only if edu-ID asks for them: a session that is still valid needs no credentials.
+  const creds: Credentials = {
+    get email() {
+      return access.credentials().email;
+    },
+    get password() {
+      return access.credentials().password;
+    },
+    otp: async () => mfaCode ?? (await askMfaCode()),
+  };
 
   try {
-    const pending = mfaCode ? await readPendingMfa() : undefined;
+    const pending = mfaCode ? await readPendingMfa(files.pendingMfa) : undefined;
     let result: T;
     try {
       result = await login(session, creds, pending);
@@ -256,12 +288,11 @@ export async function withLogin<T>(
       // The interrupted edu-ID login expired or belonged to another service: start over, the code is still valid.
       result = await login(session, creds);
     }
-    await rm(PENDING_MFA_FILE, { force: true });
+    await rm(files.pendingMfa, { force: true });
     return result;
   } catch (error) {
     if (error instanceof MfaRequiredError) {
-      await mkdir(CACHE_DIR, { recursive: true });
-      await writeFile(PENDING_MFA_FILE, JSON.stringify(error.page), { mode: 0o600 });
+      await writeSecretFile(files.pendingMfa, JSON.stringify(error.page));
     }
     throw error;
   } finally {
@@ -280,9 +311,9 @@ export async function askMfaCode(): Promise<string | undefined> {
   }
 }
 
-export async function readPendingMfa(): Promise<Page | undefined> {
+export async function readPendingMfa(file = campusFiles().pendingMfa): Promise<Page | undefined> {
   try {
-    return JSON.parse(await readFile(PENDING_MFA_FILE, "utf-8")) as Page;
+    return JSON.parse(await readSecretFile(file)) as Page;
   } catch {
     return undefined;
   }
@@ -290,7 +321,7 @@ export async function readPendingMfa(): Promise<Page | undefined> {
 
 export async function readCache(): Promise<ScheduleCache | undefined> {
   try {
-    return JSON.parse(await readFile(CACHE_FILE, "utf-8")) as ScheduleCache;
+    return JSON.parse(await readSecretFile(campusFiles().schedule)) as ScheduleCache;
   } catch {
     return undefined;
   }

@@ -21,17 +21,23 @@ Everything lives in the existing Postgres database (`rag/migrations/003_app.sql`
 The web app has four places, the tabs of the phone's bottom bar: **Accueil** (the day, four counters, a radar with the grade of
 each course of the current semester on its exercises, corrected exercises and quiz answers together on the Swiss scale,
 today's events), **Calendrier**,
-**Révision** (cards, quizzes, mock exams, courses, library, corrections, profile) and **Études** (study plan with folding years and
+**Révision** (revision plans, cards, quizzes, mock exams, courses, library, corrections, profile) and **Études** (study plan with folding years and
 modules, grades grouped by module with the credit-weighted module average and the usual promotion rule, the
-transcript). The cog opens the settings panel: theme, server status, logout. On a desktop the same places form the
+transcript). The cog opens the settings panel: theme, the account (password, edu-ID connection), logout, and for administrators the
+server status and the journal of the accounts ([accounts.md](accounts.md)). On a desktop the same places form the
 sidebar.
 
 ## Authentication
 
-- Browser: `POST /api/auth/login` with the account of `.env` sets an `HttpOnly`, `Secure`, `SameSite=Strict` cookie
-  holding the same JWT as the MCP access token. State-changing requests with a cookie must also carry the header
+- Browser: `POST /api/auth/login` (`{"email", "password"}`) sets an `HttpOnly`, `Secure`, `SameSite=Strict` cookie
+  holding a JWT of the account. `GET /api/auth/me` describes it (`setup`: `password`, `campus` or null);
+  `POST /api/auth/password` and `POST /api/auth/campus` are the two steps of its setup, the second answering `409` with
+  `needs` (`credentials`, `code`, `account_password`) until GAPS accepted the login. Until then every other route
+  answers `403` with `setup`. State-changing requests with a cookie must also carry the header
   `X-Requested-With: heig-kit` (no cross-site form can add it).
-- Agents and the CLI: `Authorization: Bearer <access token>` from `POST /auth/login`, as for MCP.
+- Agents and the CLI: `Authorization: Bearer <access token>` obtained through OAuth ([server.md](server.md)), as for
+  MCP. Every route answers for the account of the token only; shared items carry `createdBy`, `author`, `mine`,
+  `editable` and `deletable` (administrators only), and creating a similar one answers `409` with `similar` ([accounts.md](accounts.md)).
 - Capture pages (phone): a JWT limited to one correction, for a few hours, in the link of the QR code. It can only
   read and add photos of that correction.
 
@@ -128,7 +134,7 @@ years, then the tests, each with its files, and tracks the student's own attempt
 ## PDF reader and work copies (« Copies »)
 
 Every PDF of the application (library, mock exams, past exams, course documents) opens in the same reader
-(`web/src/components/PdfReader.tsx`, pdf.js rendered on canvases): pages at the width of the window, so nothing
+(the [tiny-editor](https://github.com/Cyprien-png/tiny-editor) library, set up in `web/src/lib/pdf.ts`; pdf.js rendered on canvases): pages at the width of the window, so nothing
 overflows on a phone; zoom with the buttons, Ctrl or ⌘ + wheel, or two fingers; one finger scrolls; page number and
 previous/next; full screen. A PDF opened from a list covers the whole window instead of a small pop-up.
 
@@ -139,11 +145,40 @@ fingers no longer draw, only scroll). Annotations are saved by page in the datab
 coordinates relative to the page, so they follow the zoom and the screen (`src/app/workcopies.ts`). A copy edited from
 two devices is protected by a revision number: the second device is told « Modifiée ailleurs » and reloads.
 
+« Sélection » (L) takes what a loop drawn around it mostly holds, or the annotation that is tapped: the frame is
+dragged to move it, pulled by a corner to resize it in proportion (strokes, thickness, size of the texts), and its
+buttons duplicate (Ctrl or ⌘ + D) or remove it (Suppr); Escape or a tap elsewhere leaves it. A selection belongs to one
+page and cannot be dragged out of it. The eraser shows a circle of its reach, drawn by the editor itself, the same in every browser.
+
+A mouse and a stylus are one cursor for the layer of a page (`AnnotLayer.tsx` of the library): drivers, on macOS above
+all, can end a stroke under another pointer id than the one it began with, or never end it. An event of another mouse
+or stylus pointer therefore finishes the stroke in progress, and so do a lost capture and a window left; a page
+must never wait for an event that may not come.
+
+The tools have shortcuts, set with the gear of the toolbar (`shortcuts.ts` of the library, kept in the browser: a
+graphics tablet belongs to one computer). A shortcut is a key, alone or with modifiers, or a button of the stylus or
+of the mouse, recorded by pressing it; it either selects a tool or lends it while it is held, then gives the previous
+one back. By default the button of a stylus (the right button of a mouse) and its eraser end erase while they are
+held, the space bar lends the hand, and P, H, E, T, S, V, L select the pen, highlighter, eraser, text, shape, move
+and selection tools. A held button only chooses the tool: nothing is erased until the pointer presses the page (the main button of
+a mouse, the tip of a stylus). A button pressed or released while the tip stays on the page changes tool in the middle of the stroke: what was
+drawn is saved and the stroke goes on with the other tool. A stylus whose button the browser does not report is given
+a key in the driver of the tablet, and that key is bound « Tant que maintenu ».
+
+The same settings hold « Formes automatiques » (`autoshape.ts` of the library, off by default, kept in the browser): a pen
+stroke whose tip then stays still for half a second becomes the shape it looks like, a straight line, a circle or an
+ellipse, or a rectangle; without lifting, sliding moves the end of the line or resizes the shape around its centre, and
+lifting saves it as an ordinary shape. A stroke that looks like none of them stays as drawn.
+
 « Soumettre » renders the pages of the copy with their annotations as images, creates a correction from them
 (state `received`, linked to the mock exam or past exam, with the choice of counting it in the profile or not) and
 sends it: the agent then corrects it like photographed work (`heig:correct`). Routes: `/api/workcopies` (list, create,
 `PUT …/source`, `GET …/source`, `PATCH` with `rev`, `DELETE`). The reader loads fonts and decoders from `/pdfjs/`
-(copied from pdfjs-dist at build time, see `web/vite.config.ts`).
+(copied from the library at build time, see `web/vite.config.ts`).
+
+The editor is changed in tiny-editor, not here: release it there (a `v*` tag), then point `tiny-editor` of
+`web/package.json` to the new release (`cd web && npm install <address of the .tgz>`). The annotations it makes must stay
+within what `src/app/workcopies.ts` accepts.
 
 ## Flashcards
 
@@ -162,13 +197,29 @@ updates the card's spaced repetition state at once, whether the session is finis
 
 ## Quizzes
 
-Quizzes (`quizzes`, `quiz_questions`) of true/false statements and multiple-choice questions (QCM), freely mixed: the
+Quizzes (`quizzes`, `quiz_questions`) of true/false statements, multiple-choice questions (QCM) and open questions, freely mixed: the
 agent writes them from the course material (`create_quiz`, `heig:quiz` skill). A true/false question has `answer`; a QCM
 has `options` (2 to 8, named A to H) and `correct`, the indexes of the right ones (one or several; the MCP tool and the
-HTTP route also take letters), and is right only when exactly the right options are chosen (`quiz_answers.choice`). The
-student answers one question at a time: on the web app's Quiz page, a statement is a full-screen card swiped right
-(true) or left (false), a QCM a form whose options are ticked with a tap or the letter keys and validated (LaTeX between
-`$…$` is rendered); aloud with a voice assistant through `start_quiz` / `answer_quiz` (the options are read with their
+HTTP route also take letters), and is right only when exactly the right options are chosen (`quiz_answers.choice`). An open question
+has `reference` (the expected answer, never sent to the player before the submission) and `criteria`; every question is
+worth `points` (1 by default).
+
+On the web app an attempt is played through `GET /api/quiz-attempts/:id/play` (every question without its answer, what
+was answered so far, where it was left): a statement is a card swiped right (true) or left (false), a QCM is ticked, an
+open question is a text area (LaTeX between `$…$` is rendered). The questions are visited in any order and can be
+marked; each answer is saved as it is given (`PUT …/answers/:question`, retried when the connection is lost,
+`web/src/lib/quizsave.ts`) and may change until the student submits from the summary page (`POST …/finish`). The last
+question and the marks are kept too (`PUT …/place`), so the attempt is resumed on any device (`open` of the quiz list);
+starting over drops it (`DELETE /api/quiz-attempts/:id`, refused once submitted).
+
+The code grades true/false and QCM answers. **Open answers are graded by the agent**, the server calls no model itself:
+a submitted attempt with `quiz_answers.correct` null shows a provisional score and the sentence to give the AI;
+`list_quiz_gradings` / `grade_quiz` (CLI `quiz -- grading`, `quiz -- grade`; `GET /api/quiz-gradings`,
+`POST /api/quiz-attempts/:id/grades`) give it only those answers and record the points (partial ones allowed), `feedback`
+and `strengths`, refused for any other kind of question; the student is notified once none waits. Answers count in the
+profile once graded, for the part of the points obtained; a provisional score is never the best one.
+
+Quizzes are also played aloud with a voice assistant through `start_quiz` / `answer_quiz` (the options are read with their
 letters, the letters said are passed as `choice`; each call records an answer and returns the next question, the last
 one returns the result as lines to read); or `npm run quiz -- play` in the terminal. An attempt may shuffle the questions (the « Mélanger » switch of the Quiz page, `shuffle` of `start_quiz`,
 `--shuffle` of `play`): the order is kept with the attempt (`question_order`) and the questions are numbered in that order.
@@ -189,6 +240,31 @@ a chapter is filed by its topic, by the chapter number of its source, or by a ch
    wrong), what is wrong and the right way, the probable cause, topics. `submit_correction` stores the result.
 4. The web page shows the digital version with two toggles: verdicts only (to find one's mistake first), then the
    full correction. Mistakes are recorded in the profile.
+
+## Revision plans (« Plannings »)
+
+A revision plan (`src/app/revision.ts`, tables `revision_plans`, `revision_days`, `revision_items`) is a title, a
+description and a period whose days hold activities in the order to do them. It is personal; the decks, quizzes, videos
+and documents it opens are the shared ones. Agents write it (`create_revision_plan` and the other `*_revision_*` tools,
+`npm run plan`, skill `heig:revision-plan`); the page « Plannings » lists the plans and opens one on today, with a
+strip of days to go to the others.
+
+- **Days** are work days unless a row says `off` (nothing can be planned) or `review` (the plan is looked at again with
+  the agent). When a day closes, its open activities follow a mode: `shift` slides the whole programme from that day on
+  over the available days (`slide()`; days off keep their dates, titles and reviews travel with their day, the plan
+  ends later if needed), `next` sends them to the next available day, `keep` leaves them. What is done or handed in
+  never moves. `POST …/shift` delays everything open from a day on.
+- **Activities** have a kind (video, reading, exercise, cards, quiz, exam, review, task) and a `ref`, checked when it is
+  written: `video:`, `document:`, `course:`, `exam:`, `deck:`, `quiz:`. Without one they show as being prepared.
+- **Status**: `todo`, `in_progress`, `submitted` (handed in, waiting for a correction), `done`, `skipped`. It moves with
+  the work, whatever the way it is done: the functions that record a quiz attempt, a card session, a work copy or a
+  correction call `recordActivity` (`src/app/revisiontrack.ts`), and the browser reports what only it sees (a document
+  opened, a video started or watched to 90 %) on `POST /api/revision-activity`. The activity tied to that record moves,
+  otherwise one per plan that opens the same thing: the one under way, the latest one due, or a future one only if it is
+  the first of its kind (a planned repetition waits for its day). A status never goes back by itself; by hand or over MCP
+  it can be set to anything, and `todo` forgets the work done.
+- The result (score, grade, cards to see again) is read from the record, not copied. The student adds « compris », « pas
+  sûr » or « pas compris » and a comment, which the agent reads on the days of review.
 
 ## Profile
 
@@ -224,9 +300,15 @@ LaTeX between `$…$` and `$$…$$` (KaTeX), ```` ```mermaid ```` diagrams and c
 `currentColor` both show. Everything is sanitized (no scripts, styles, frames or `foreignObject`). The MCP tool
 descriptions and the skills tell the AI to redraw a student's sketches and graphs this way in corrections.
 
+## Notifications
+
+Réglages → Notifications: on or off for the device, then one switch per kind (document or video ready, correction
+done, courses updated). See [notifications.md](notifications.md), also for what an iPhone needs.
+
 ## Status
 
-`/api/status` reports what the server can check without Docker access: database, embedding service, extraction
+`/api/status` (administrators only; `POST /api/status/ingest` starts the indexation of the administrator's courses; `POST /api/me/sync` lets anyone refresh their own GAPS and Cyberlearn data, and
+`/api/admin/users`, `/api/admin/activity?user=` feed the journal) reports what the server can check without Docker access: database, embedding service, extraction
 service, render worker (last job), edu-ID session and Cyberlearn token, last syncs (`sync_runs`: GAPS, Cyberlearn, the
 Cyberlearn check, and the GitHub repositories the server indexes itself), ingestion (last run,
 documents changed on Cyberlearn but not indexed yet), and the last requests (`request_log`: route, status, tool,

@@ -84,13 +84,14 @@ test("corrections: photos are checked, kept in order, then corrected with a vali
     summary: "Deux exercices sur trois justes.",
     exercises: [
       { number: "1", answer: "$|A \\cup B| = 29$", verdict: "correct", feedback: "Juste.", topics: ["inclusion-exclusion"] },
-      { number: "2", answer: "$|A| = 25 - 14$", verdict: "wrong", feedback: "Il manque $+|A \\cap D|$.", solution: "$|A| = 11 + |A \\cap D|$", cause: "oubli de l'intersection", topics: ["inclusion-exclusion"] },
+      { number: "2", answer: "$|A| = 25 - 14$", verdict: "wrong", strengths: "Le principe d'inclusion-exclusion est bien choisi.", feedback: "Il manque $+|A \\cap D|$.", solution: "$|A| = 11 + |A \\cap D|$", cause: "oubli de l'intersection", topics: ["inclusion-exclusion"] },
     ],
     toRevise: ["inclusion-exclusion"],
   };
   const done = await submitResult(db!, c.id, result);
   assert.equal(done?.state, "corrected");
   assert.equal(done?.result?.exercises.length, 2);
+  assert.equal(done?.result?.exercises[1].strengths, "Le principe d'inclusion-exclusion est bien choisi.");
   await assert.rejects(addPhoto(db!, c.id, JPEG), /done/);
   assert.deepEqual(await verdictStats(db!, "MAD"), [{ course: "MAD", corrections: 1, correct: 1, partial: 0, wrong: 1, missing: 0 }]);
   assert.equal((await listCorrections(db!, { course: "MAD" }))[0].photos.length, 2);

@@ -1,8 +1,8 @@
 import { PencilSquareIcon } from "@heroicons/react/24/outline";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { type PdfInfo, PdfReader } from "../lib/pdf";
 import { type CopySource, makeCopy } from "../lib/workcopies";
-import { PdfReader, type PdfInfo } from "./PdfReader";
 import { Button } from "./ui";
 
 /** A PDF opened over the whole window, with the button that makes a work copy of it to fill in. */
@@ -26,7 +26,7 @@ export function PdfOverlay({ url, title, downloadUrl, copy, onClose }: { url: st
   return (
     <PdfReader
       overlay
-      url={url}
+      source={url}
       title={title}
       downloadUrl={downloadUrl}
       onClose={onClose}

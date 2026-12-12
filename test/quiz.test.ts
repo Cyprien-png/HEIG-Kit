@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { answerQuestion, attemptResult, createQuiz, deleteQuiz, finishAttempt, getQuiz, lettersOf, listQuizzes, parseChoice, speakResult, startAttempt } from "../src/app/quizzes.js";
+import { abandonAttempt, answerQuestion, attemptResult, createQuiz, deleteQuiz, finishAttempt, getQuiz, gradeAttempt, gradingText, latestQuizAnswers, lettersOf, listQuizzes, parseChoice, pendingGradings, playState, saveAnswer, savePlace, speakResult, startAttempt } from "../src/app/quizzes.js";
 import type { Db } from "../src/rag/db.js";
 import { testDb } from "./helpers/db.js";
 
@@ -106,5 +106,90 @@ test("a QCM is answered with the chosen options, mixed with true/false statement
   assert.deepEqual([mistake.expectedChoice, mistake.choice], [[0, 2], [2]]);
   assert.match(speakResult(last.result!), /2\. « Lesquelles .* » : les bonnes réponses sont A, « x = y », et C, « x ≡ y \(mod 5\) » \(répondu C\)\./);
   assert.equal((await listQuizzes(db!, "mad")).find((q) => q.id === quiz.id)?.kind, "mixed");
+  await deleteQuiz(db!, quiz.id);
+});
+
+const mixed = [
+  { statement: "Un graphe complet est connexe.", answer: true },
+  { statement: "Combien d'arêtes a le graphe complet à quatre sommets ?", options: ["4", "6", "12"], correct: [1] },
+  { statement: "Pourquoi la somme des degrés est-elle paire ?", reference: "Chaque arête compte pour deux degrés.", criteria: "1 pt : deux extrémités ; 1 pt : conclusion", points: 2 },
+];
+
+test("a quiz mixes every kind; the code grades all but the open answers, which wait for the agent", { skip: !db && "no local database" }, async () => {
+  await assert.rejects(createQuiz(db!, { title: "x" }, [{ statement: "?", answer: true, reference: "les deux" }]), /only one of/);
+  await assert.rejects(createQuiz(db!, { title: "x" }, [{ statement: "?", reference: "r", points: 0 }]), /points must be/);
+  const quiz = await createQuiz(db!, { title: "MAD · Graphes", course: "MAD" }, mixed);
+  assert.deepEqual([quiz.kind, quiz.kinds], ["mixed", ["truefalse", "mcq", "open"]]);
+  const [tf, mcq, open] = quiz.questionList.map((q) => q.id);
+
+  const { attempt } = await startAttempt(db!, quiz.id, "web");
+  const fresh = (await playState(db!, attempt.id))!;
+  assert.deepEqual(fresh.questions.map((q) => [q.kind, q.value, q.points]), [["truefalse", undefined, 1], ["mcq", undefined, 1], ["open", undefined, 2]]);
+  assert.doesNotMatch(JSON.stringify(fresh), /deux degrés|extrémités|"correct"|"score"/, "the player never receives the answers nor a score");
+
+  // In any order, changed, removed, and found again as left.
+  await saveAnswer(db!, attempt.id, open, "Chaque arête a deux bouts.");
+  await saveAnswer(db!, attempt.id, tf, false);
+  await saveAnswer(db!, attempt.id, tf, true);
+  await saveAnswer(db!, attempt.id, mcq, [2]);
+  assert.equal((await saveAnswer(db!, attempt.id, mcq, [])).answered, 2);
+  assert.equal((await saveAnswer(db!, attempt.id, mcq, [1])).answered, 3);
+  await savePlace(db!, attempt.id, { currentQuestion: mcq, flagged: [open] });
+  await savePlace(db!, attempt.id, { currentQuestion: tf });
+  await assert.rejects(savePlace(db!, attempt.id, { flagged: [999999] }), /No question/);
+  await assert.rejects(saveAnswer(db!, attempt.id, open, [1]), /open question/);
+  await assert.rejects(saveAnswer(db!, attempt.id, tf, "vrai"), /true or false/);
+  const left = (await playState(db!, attempt.id))!;
+  assert.deepEqual([left.questions.map((q) => q.value), left.currentQuestion, left.flagged], [[true, [1], "Chaque arête a deux bouts."], tf, [open]]);
+  assert.deepEqual((await getQuiz(db!, quiz.id))!.open?.answered, 3);
+  assert.deepEqual(await pendingGradings(db!), [], "nothing to grade before the attempt is submitted");
+  await assert.rejects(gradeAttempt(db!, attempt.id, [{ questionId: open, points: 1, feedback: "." }]), /not submitted/);
+
+  const submitted = await finishAttempt(db!, attempt.id);
+  assert.deepEqual([submitted.attempt.score, submitted.attempt.maxScore, submitted.attempt.pending, submitted.mistakes.length], [2, 4, 1, 0]);
+  assert.match(speakResult(submitted), /Score : 2 sur 4\.\nScore provisoire : 1 réponse ouverte à corriger/);
+  await assert.rejects(saveAnswer(db!, attempt.id, tf, false), /finished/);
+  const summary = (await getQuiz(db!, quiz.id))!;
+  assert.deepEqual([summary.open, summary.last?.pending, summary.best], [undefined, 1, undefined], "a provisional score is never the best one");
+  assert.equal((await latestQuizAnswers(db!, "MAD")).filter((a) => a.quizId === quiz.id).length, 2, "an open answer counts in the profile once graded");
+
+  const [waiting] = await pendingGradings(db!);
+  assert.match(gradingText(waiting), /2 point\(s\)[\s\S]*Expected: Chaque arête compte[\s\S]*Chaque arête a deux bouts\./);
+  assert.doesNotMatch(gradingText(waiting), /graphe complet/, "only the open answers are given to the agent");
+  await assert.rejects(gradeAttempt(db!, attempt.id, [{ questionId: tf, points: 1, feedback: "." }]), /graded by the code/);
+  await assert.rejects(gradeAttempt(db!, attempt.id, [{ questionId: open, points: 3, feedback: "." }]), /between 0 and 2/);
+  await assert.rejects(gradeAttempt(db!, attempt.id, [{ questionId: open, points: 1, feedback: " " }]), /feedback is required/);
+  const graded = await gradeAttempt(db!, attempt.id, [{ questionId: open, points: 1.5, feedback: "Conclusion à écrire.", strengths: "Les deux extrémités." }]);
+  assert.deepEqual([graded.attempt.score, graded.attempt.pending, graded.mistakes.map((m) => m.questionId)], [3.5, 0, [open]]);
+  assert.match(speakResult(graded), /Score : 3,5 sur 4\.[\s\S]*1,5 sur 2\. Conclusion à écrire\./);
+  assert.deepEqual((await getQuiz(db!, quiz.id))!.best, { score: 3.5, total: 4 });
+  assert.equal((await latestQuizAnswers(db!, "MAD")).find((a) => a.statement.startsWith("Pourquoi"))?.credit, 0.75);
+  // A grade can be changed; a full one makes the answer right.
+  const again = await gradeAttempt(db!, attempt.id, [{ questionId: open, points: 2, feedback: "Juste." }]);
+  assert.deepEqual([again.attempt.score, again.mistakes.length, again.answers[2].correct], [4, 0, true]);
+  assert.deepEqual(await pendingGradings(db!), []);
+
+  // An open answer left empty is wrong and needs no grade; an attempt in progress can be dropped, a finished one not.
+  const empty = await startAttempt(db!, quiz.id, "web");
+  const none = await finishAttempt(db!, empty.attempt.id);
+  assert.deepEqual([none.attempt.pending, none.mistakes.length], [0, 3]);
+  await assert.rejects(gradeAttempt(db!, empty.attempt.id, [{ questionId: open, points: 1, feedback: "." }]), /not answered/);
+  assert.equal(await abandonAttempt(db!, empty.attempt.id), false);
+  const dropped = await startAttempt(db!, quiz.id, "web");
+  assert.equal(await abandonAttempt(db!, dropped.attempt.id), true);
+  assert.equal(await playState(db!, dropped.attempt.id), undefined);
+  await deleteQuiz(db!, quiz.id);
+});
+
+test("an open question answered aloud is recorded, and the last answer submits the attempt", { skip: !db && "no local database" }, async () => {
+  const quiz = await createQuiz(db!, { title: "MAD · Arbres", course: "MAD" }, [mixed[0], mixed[2]]);
+  const { attempt } = await startAttempt(db!, quiz.id, "voice");
+  const first = await answerQuestion(db!, attempt.id, true);
+  assert.equal(first.next?.kind, "open");
+  assert.equal("reference" in first.next!, false, "the asked question never carries its answer");
+  await assert.rejects(answerQuestion(db!, attempt.id, true), /open question/);
+  const last = await answerQuestion(db!, attempt.id, "Deux bouts par arête.");
+  assert.equal(last.correct, undefined);
+  assert.equal(last.result?.attempt.pending, 1);
   await deleteQuiz(db!, quiz.id);
 });

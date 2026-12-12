@@ -8,7 +8,7 @@ import type { HeigApi } from "../../app/api.js";
 import { formatMockExams } from "../../app/exams.js";
 import { formatProfile, profileSince } from "../../app/profile.js";
 import { TIME_ZONE } from "../../dates.js";
-import { respond } from "../common.js";
+import { respond, REUSE_RULE, reuseInput, reuseOf } from "../common.js";
 
 const EVENT_KINDS = ["lesson", "deadline", "exam", "event"] as const;
 const NOTE_KINDS = ["weakness", "strength", "mistake", "note"] as const;
@@ -63,7 +63,8 @@ const exerciseSchema = z.object({
   answer: z.string().describe(`The student's answer transcribed as written, mistakes included; their tables as Markdown tables, their drawings, graphs and diagrams redrawn faithfully as \`\`\`svg or \`\`\`mermaid, mistakes included (${RICH_MARKDOWN})`),
   verdict: z.enum(VERDICTS),
   points: z.object({ obtained: z.number(), total: z.number() }).optional(),
-  feedback: z.string().describe("What is wrong and how it should have been done, step by step; 'Juste.' with a short confirmation when correct (same Markdown)"),
+  strengths: z.string().optional().describe("What is right in the student's work: the correct steps, good ideas and results to keep, each tied to the line it is about (same Markdown); shown in its own green block, apart from the mistakes. Give it whenever something is right, even in a wrong exercise"),
+  feedback: z.string().describe("Only what is wrong and how it should have been done, step by step (no praise here: it goes in strengths); 'Juste.' with a short confirmation when correct (same Markdown)"),
   solution: z.string().optional().describe("The complete correct solution, with the correct drawing, graph or table when the exercise has one (same Markdown)"),
   cause: z.string().optional().describe("Probable cause of the mistake, e.g. 'confusion entre ⊆ et ∈'"),
   topics: z.array(z.string()).describe("Course topics involved, short and reusable, e.g. 'inclusion-exclusion'"),
@@ -240,8 +241,10 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
     "list_decks",
     {
       title: "Flashcard decks",
-      description: "The student's flashcard decks with their number of cards, cards due and new cards; with deck_id, the deck's cards.",
-      inputSchema: { course: z.string().optional(), deck_id: z.number().int().optional() },
+      description:
+        "The flashcard decks of the server, shared by every account (each says who made it; the cards due and new are the student's own), " +
+        "with their number of cards; with deck_id, the deck's cards. Call it before creating a deck.",
+      inputSchema: { course: z.string().optional(), deck_id: z.number().int().optional(), mine: z.boolean().optional().describe("Only the decks this account created") },
       annotations: { readOnlyHint: true },
     },
     async (a) =>
@@ -251,8 +254,8 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
           if (!deck) return `No deck ${a.deck_id}`;
           return [`# ${deck.title} (${deck.course ?? "no course"}, deck ${deck.id})`, deck.description ?? "", ...deck.cardList.map((c) => `- [${c.id}] ${c.front} → ${c.back}${c.tags?.length ? ` (${c.tags.join(", ")})` : ""}`)].join("\n");
         }
-        const decks = await api.decks(a.course);
-        return decks.length === 0 ? "No decks yet." : decks.map((d) => `[${d.id}] ${d.course ? `${d.course} · ` : ""}${d.title}: ${d.cards} cards, ${d.due} due, ${d.fresh} new`).join("\n");
+        const decks = (await api.decks(a.course)).filter((d) => !a.mine || d.mine);
+        return decks.length === 0 ? "No decks yet." : decks.map((d) => `[${d.id}] ${d.course ? `${d.course} · ` : ""}${d.title}: ${d.cards} cards, ${d.due} due, ${d.fresh} new${d.mine ? "" : d.author ? ` (by ${d.author})` : ""}`).join("\n");
       }),
   );
 
@@ -263,12 +266,12 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
       description:
         "Creates a deck of flashcards for a course, with its cards. Make cards from the course material (search it first): " +
         "one notion per card, a precise question on the front, a short exact answer on the back, in French, LaTeX for " +
-        "formulas, the source of each card. The student studies them on the web app.",
-      inputSchema: { title: z.string(), course: z.string().optional(), description: z.string().optional(), cards: z.array(cardSchema).min(1).max(200) },
+        `formulas, the source of each card. The student studies them on the web app. Decks are shared: call list_decks first. ${REUSE_RULE}`,
+      inputSchema: { title: z.string(), course: z.string().optional(), description: z.string().optional(), cards: z.array(cardSchema).min(1).max(200), ...reuseInput },
     },
     async (a) =>
       respond(async () => {
-        const deck = await api.createDeck({ title: a.title, course: a.course, description: a.description }, a.cards);
+        const deck = await api.createDeck({ title: a.title, course: a.course, description: a.description, reuse: reuseOf(a) }, a.cards);
         return `Deck ${deck.id} "${deck.title}" created with ${deck.cards} cards.`;
       }),
   );
@@ -277,7 +280,7 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
     "add_flashcards",
     {
       title: "Add flashcards to a deck",
-      description: "Appends cards to an existing deck (see list_decks).",
+      description: "Appends cards to an existing deck of yours (see list_decks; the decks of others are read and studied, not changed).",
       inputSchema: { deck_id: z.number().int(), cards: z.array(cardSchema).min(1).max(200) },
     },
     async (a) => respond(async () => `${(await api.addCards(a.deck_id, a.cards)).length} cards added to deck ${a.deck_id}.`),
@@ -287,7 +290,7 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
     "delete_flashcards",
     {
       title: "Delete flashcards or a deck",
-      description: "Deletes cards by id, or a whole deck with its cards.",
+      description: "Deletes cards by id, or a whole deck with its cards. On a shared server only an administrator may: anyone else is refused, and must not retry.",
       inputSchema: { card_ids: z.array(z.number().int()).optional(), deck_id: z.number().int().optional().describe("Deletes the whole deck") },
       annotations: { destructiveHint: true },
     },
@@ -317,11 +320,12 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
         notes: z.string().optional().describe("What the student should photograph, shown on the capture page"),
         exam: z.string().optional().describe("When the work is a mock exam of the library (list_mock_exams): the statement's id, document:<name>, so that the Tests blancs page shows it as done with its grade"),
         affects_profile: z.boolean().optional().describe("Default true: the correction counts in the profile (course grade, weaknesses, chapters). false when the student asks that this work does not count; then do not call add_profile_notes for it"),
+        plan_item: z.number().int().optional().describe("When the work is an activity of a revision plan (#id in get_revision_plan): its status follows the correction"),
       },
     },
     async (a) => {
       try {
-        const c = await api.createCorrection({ title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile });
+        const c = await api.createCorrection({ title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile, planItem: a.plan_item });
         const qr = await QRCode.toString(c.captureUrl, { type: "terminal", small: true });
         const png = (await QRCode.toDataURL(c.captureUrl, { margin: 1, width: 360 })).split(",")[1];
         const text =
@@ -366,11 +370,12 @@ export function registerStudyTools(server: McpServer, api: HeigApi): void {
         notes: z.string().nullable().optional().describe("What the student should photograph, shown on the capture page"),
         exam: z.string().nullable().optional().describe("The mock exam this work answers (list_mock_exams id, document:<name>); null unlinks it"),
         affects_profile: z.boolean().optional().describe("true: the correction counts in the profile (the default); false: it is left out of the course grade, weaknesses and chapters (its notes are kept and count again if set back to true)"),
+        plan_item: z.number().int().optional().describe("The activity of a revision plan this work answers (#id in get_revision_plan)"),
       },
     },
     async (a) =>
       respond(async () => {
-        const c = await api.updateCorrection(a.id, { title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile });
+        const c = await api.updateCorrection(a.id, { title: a.title, course: a.course, topic: a.topic, notes: a.notes, exam: a.exam, affectsProfile: a.affects_profile, planItem: a.plan_item });
         return `Correction ${c.id}: ${c.title}${c.course ? ` (${c.course}${c.topic ? `, ${c.topic}` : ""})` : ""}, state ${c.state}${c.exam ? `, exam ${c.exam}` : ""}${c.affectsProfile ? "" : ", NOT counted in the profile"}.`;
       }),
   );
@@ -610,7 +615,7 @@ export const CORRECTION_METHOD = `Corrige mon travail photographié (correction 
 2. Pour chaque exercice visible, transcris EXACTEMENT ce que j'ai écrit (champ answer, Markdown et LaTeX), erreurs comprises, sans corriger en transcrivant : mes tableaux en tableaux Markdown, mes dessins, graphes, diagrammes (Hasse, automates, courbes, schémas) redessinés fidèlement dans un bloc \`\`\`svg (viewBox, traits en currentColor) ou \`\`\`mermaid (graph, flowchart, xychart-beta…), avec mes erreurs. Si une partie est illisible, écris [illisible] et dis-le dans le feedback. La solution contient le dessin, le graphe ou le tableau correct quand l'exercice en a un.
 3. Écris toujours l'énoncé complet de chaque exercice dans le champ statement (recopié de la feuille ou des photos, ou retrouvé dans mes supports de cours avec get_exercise et search_course_material), pour que je retrouve tout le contexte sur la page. Retrouve aussi la solution de référence dans les supports ; sinon résous l'exercice toi-même en suivant la méthode du cours.
 4. Juge chaque exercice : correct (résultat et démarche justes), partial (démarche juste mais erreur de calcul, étape manquante ou justification insuffisante), wrong (méthode fausse ou résultat faux), missing (non traité).
-5. Pour chaque exercice non correct : dans feedback, montre précisément où est l'erreur (cite ma ligne fautive) et comment il fallait faire, étape par étape ; dans solution, la solution complète ; dans cause, la cause probable en quelques mots (confusion de notions, oubli d'un cas, erreur de calcul, lecture d'énoncé, méthode non maîtrisée…). Pour les exercices corrects, confirme en une phrase et signale une amélioration possible de rédaction s'il y en a.
+5. Sépare le positif du négatif : dans strengths, ce qui est juste dans mon travail (étapes correctes, bonnes idées, résultats à garder), même dans un exercice faux ; dans feedback, uniquement ce qui ne va pas. Pour chaque exercice non correct : dans feedback, montre précisément où est l'erreur (cite ma ligne fautive) et comment il fallait faire, étape par étape ; dans solution, la solution complète ; dans cause, la cause probable en quelques mots (confusion de notions, oubli d'un cas, erreur de calcul, lecture d'énoncé, méthode non maîtrisée…). Pour les exercices corrects, confirme en une phrase et signale une amélioration possible de rédaction s'il y en a.
 6. Donne à chaque exercice ses topics (thèmes courts et réutilisables, en français, p. ex. "inclusion-exclusion", "diagramme de Hasse").
 7. Appelle submit_correction avec le résumé (résultat global, points forts, LA chose à travailler), les exercices et to_revise.
 8. Enregistre dans mon profil (add_profile_notes, avec correctionId, exercise, le chapitre et la section du cours concernés, parmi ceux que donne get_profile ; s'il n'y a pas encore de chapitres pour ce cours, définis-les d'abord avec set_course_chapters depuis la fiche d'unité) : une note "mistake" par erreur (topic, cause, sévérité), une note "weakness" par thème non maîtrisé, une note "strength" par thème clairement maîtrisé. Si une faiblesse déjà notée est maintenant maîtrisée, résous-la (resolve_profile_note).

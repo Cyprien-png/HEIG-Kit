@@ -13,7 +13,8 @@ export type JobState = "queued" | "running" | "done" | "failed";
 
 export type JobRequest =
   | { kind: "document"; name: string; formats: ("pdf" | "docx" | "html")[] }
-  | { kind: "animation"; name: string; scene: string; quality: "low" | "medium" | "high"; voice: boolean };
+  | { kind: "animation"; name: string; scene: string; quality: "low" | "medium" | "high"; voice: boolean }
+  | { kind: "hqvideo"; name: string; audio: boolean; check: boolean; quality: "low" | "medium" | "high"; subtitles: boolean };
 
 export interface JobRecord {
   id: string;
@@ -28,13 +29,19 @@ export interface JobRecord {
   log: string;
   /** The worker's key frames were kept. */
   frames: boolean;
+  /** The account that asked for it: the only one, with the administrators, that reads its result. */
+  userId?: number;
+  /** Base names the worker may give back: those reserved for this account when the job was queued. */
+  names?: string[];
 }
 
 export const JOB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** File names accepted back from the worker. */
 const SAFE_NAME = /^[\p{L}\p{N}_-][\p{L}\p{N}._-]*$/u;
-const ALLOWED = { document: new Set([".pdf", ".docx", ".html"]), animation: new Set([".mp4", ".mov", ".gif"]) };
-const MAX_ACTIVE = 3;
+const ALLOWED = { document: new Set([".pdf", ".docx", ".html"]), animation: new Set([".mp4", ".mov", ".gif"]), hqvideo: new Set([".mp4"]) };
+/** Renderings waiting or running. They run one at a time (src/server/worker.ts): this is the length of the line. */
+export const MAX_ACTIVE = 40;
+export const MAX_ACTIVE_PER_ACCOUNT = 2;
 const MAX_FILES = 8;
 const MAX_FILE_BYTES = 4 * 1024 ** 3;
 const MAX_STATUS_BYTES = 256 * 1024;
@@ -58,6 +65,14 @@ export function safeBaseName(name: string): string {
 
 export class JobQueue {
   private readonly records: string;
+  /** Called once when a job ends, done or failed, with its final record. */
+  onFinished?: (record: JobRecord) => void;
+
+  private finish(record: JobRecord): void {
+    this.save(record);
+    // A check of a high quality video gives key frames to the agent and nothing to the person.
+    if (record.state === "failed" || record.files.length > 0) this.onFinished?.(record);
+  }
 
   constructor(private readonly jobsDir: string, recordsDir = path.join(DATA_DIR, "jobs")) {
     this.records = recordsDir;
@@ -81,28 +96,36 @@ export class JobQueue {
       .map((f) => JSON.parse(readFileSync(path.join(this.records, f), "utf-8")) as JobRecord);
   }
 
-  /** The source is saved in the output folder, so that list_generated finds it; the job appears atomically to the worker. */
-  submit(request: JobRequest, sourceName: string, content: string, videos: string[] = []): JobRecord {
-    if (this.all().filter((r) => r.state === "queued" || r.state === "running").length >= MAX_ACTIVE) {
-      throw new Error("Too many renderings are already waiting: try again when one has finished (get_job)");
+  /**
+   * The source is saved in the output folder, so that list_generated finds it; the job appears atomically to the worker.
+   * `extra`: other files of the source, saved next to it (the narration of a high quality video).
+   */
+  submit(request: JobRequest, sourceName: string, content: string, videos: string[] = [], extra: { name: string; content: string }[] = [], userId?: number): JobRecord {
+    const active = this.all().filter((r) => r.state === "queued" || r.state === "running");
+    if (active.length >= MAX_ACTIVE) throw new Error("Too many renderings are already waiting: try again when one has finished (get_job)");
+    // On a shared server nobody fills the queue alone.
+    if (userId !== undefined && active.filter((r) => r.userId === userId).length >= MAX_ACTIVE_PER_ACCOUNT) {
+      throw new Error("You already have renderings waiting: follow them with get_job before asking for another one");
     }
     const id = randomUUID();
     const kind = request.kind === "document" ? "documents" : "videos";
     const folder = outputDir(kind);
     mkdirSync(folder, { recursive: true });
     writeFileSync(path.join(folder, sourceName), content);
+    for (const file of extra) writeFileSync(path.join(folder, file.name), file.content);
 
     const temp = path.join(this.jobsDir, `.incoming-${id}`);
     const input = path.join(temp, "input", kind);
     mkdirSync(input, { recursive: true });
     writeFileSync(path.join(input, sourceName), content);
+    for (const file of extra) writeFileSync(path.join(input, file.name), file.content);
     if (videos.length > 0) {
       const copies = path.join(temp, "input", "videos");
       mkdirSync(copies, { recursive: true });
       for (const video of videos) copyFileSync(video, path.join(copies, path.basename(video)));
     }
     writeFileSync(path.join(temp, "request.json"), JSON.stringify({ ...request, source: `input/${kind}/${sourceName}` }));
-    const record: JobRecord = { id, kind: request.kind, name: request.name, state: "queued", createdAt: Date.now(), source: `${kind}/${sourceName}`, files: [], log: "", frames: false };
+    const record: JobRecord = { id, kind: request.kind, name: request.name, state: "queued", createdAt: Date.now(), source: `${kind}/${sourceName}`, files: [], log: "", frames: false, userId, names: userId === undefined ? undefined : [request.name, ...(request.kind === "animation" ? [request.scene] : [])] };
     this.save(record);
     renameSync(temp, path.join(this.jobsDir, id));
     return record;
@@ -126,6 +149,13 @@ export class JobQueue {
     return existsSync(file) ? (JSON.parse(readFileSync(file, "utf-8")) as JobRecord) : undefined;
   }
 
+  /** How many renderings run or wait before this one: they are done one at a time, oldest first. */
+  ahead(id: string): number {
+    const job = this.get(id);
+    if (!job || job.state !== "queued") return 0;
+    return this.all().filter((r) => r.id !== id && (r.state === "running" || (r.state === "queued" && r.createdAt <= job.createdAt))).length;
+  }
+
   /** Jobs queued for more than five minutes without being taken: the render container is probably not running. */
   staleJobs(): number {
     return this.all().filter((r) => r.state === "queued" && Date.now() - r.createdAt > 5 * 60_000).length;
@@ -135,6 +165,19 @@ export class JobQueue {
   recent(limit = 20): JobRecord[] {
     this.collect();
     return this.all().sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
+  }
+
+  /** Forgets the jobs finished for more than `days`, with their key frames. Their files stay in the library. */
+  prune(days = 30): number {
+    let removed = 0;
+    for (const record of this.all()) {
+      if (record.state !== "done" && record.state !== "failed") continue;
+      if (Date.now() - record.createdAt < days * 86_400_000) continue;
+      rmSync(this.recordFile(record.id), { force: true });
+      rmSync(this.framesFile(record.id), { force: true });
+      removed++;
+    }
+    return removed;
   }
 
   framesFile(id: string): string {
@@ -163,14 +206,15 @@ export class JobQueue {
 
     if (status?.state === "done" || status?.state === "failed") {
       const files = status.state === "done" ? this.bringBack(record, dir, status.files) : [];
-      const failed = status.state === "failed" || files.length === 0;
-      const frames = !failed && this.bringBackFrames(record, dir);
-      this.save({ ...record, state: failed ? "failed" : "done", files, log: log || (failed ? "The worker produced no usable file." : ""), frames });
+      const frames = status.state === "done" && this.bringBackFrames(record, dir);
+      // A check of a high quality video only gives its key frames.
+      const failed = status.state === "failed" || (files.length === 0 && !frames);
+      this.finish({ ...record, state: failed ? "failed" : "done", files, log: log || (failed ? "The worker produced no usable file." : ""), frames });
       rmSync(dir, { recursive: true, force: true });
       return;
     }
     if (Date.now() - record.createdAt > TIMEOUT_MS) {
-      this.save({ ...record, state: "failed", log: "Timed out: the render worker did not finish this job." });
+      this.finish({ ...record, state: "failed", files: [], log: "Timed out: the render worker did not finish this job." });
       rmSync(dir, { recursive: true, force: true });
       return;
     }
@@ -185,6 +229,8 @@ export class JobQueue {
     const files: string[] = [];
     for (const name of listed.slice(0, MAX_FILES)) {
       if (typeof name !== "string" || !SAFE_NAME.test(name) || !ALLOWED[record.kind].has(path.extname(name).toLowerCase())) continue;
+      // On a shared server the worker cannot write over a name this account did not reserve (someone else's video).
+      if (record.names && !record.names.includes(path.basename(name, path.extname(name)))) continue;
       const source = path.join(dir, "output", name);
       if (!regularFile(source, MAX_FILE_BYTES)) continue;
       const partial = path.join(destination, `.${name}.partial`);

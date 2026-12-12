@@ -19,7 +19,8 @@ Install only what you need. Each module installs its own dependencies automatica
 | [`documents`](docs/documents.md) | PDF, Word and HTML from Markdown, with LaTeX math, Mermaid diagrams and videos | Renderer, Chromium, pandoc |
 | [`visuals`](docs/visuals.md) | Mathematical animations with [3b1b/manim](https://github.com/3b1b/manim), embeddable in documents | manim, Python, FFmpeg, LaTeX |
 | [`voice`](docs/voice.md) | A spoken explanation synchronized with the animations, with a local French voice; videos stay silent without it | Kokoro, a French voice |
-| [`web`](docs/app.md) | The **web app** of your [remote server](docs/server.md): calendar with your own changes, grades, courses, library, flashcards, corrections of photographed work, learning profile, status page; phone to wide screen | Vite, React |
+| [`hqvideo`](docs/hqvideo.md) | **High quality videos**: explanations drawn in HTML and SVG with [Remotion](https://www.remotion.dev) in 1080p, with a natural local French voice or silent with subtitles | Remotion, a headless browser, OmniVoice and its model |
+| [`web`](docs/app.md) | The **web app** of your [remote server](docs/server.md), for you or a whole class ([accounts](docs/accounts.md): shared courses, library, decks and quizzes; everything personal closed): calendar with your own changes, grades, courses, library, flashcards, corrections of photographed work, learning profile; phone to wide screen | Vite, React |
 | [`remote`](docs/app.md) | Use your remote server from this computer: its knowledge base, calendar, cards, corrections and library, no local indexing | — |
 | [`shortcuts`](docs/shortcuts.md) | `heig:planning`, `heig:deadlines`… from any terminal | — |
 | `claude` | The `heig:*` skills in Claude Code, and the knowledge base server | — |
@@ -29,6 +30,9 @@ through Cyberlearn's official Moodle API (lectures, exercise sheets, solutions, 
 text, and indexes them in a local search engine that keeps their course, teacher, chapter, pages and exercise numbers.
 The AI assistant searches it to answer from your actual courses and cite them. You can add other sources, such as your
 own folders of PDFs, Word files or notes ([details](docs/knowledge.md)).
+
+Every course has its own colors, the same in videos, documents and the web app, and a mood you can change
+(`npm run theme`, [details](docs/themes.md)).
 
 ## Prerequisites
 
@@ -79,6 +83,7 @@ cp .env.example .env    # then set HEIG_EMAIL and HEIG_PASSWORD
 | *"exporte en PDF"*, *"montre-moi visuellement pourquoi…"* | `heig:documents`, `heig:visuals` |
 | *"corrige mes exercices"* (photos depuis le téléphone, QR code), *"révise mes points faibles"* | `heig:correct`, `heig:profile` |
 | *"crée-moi des cartes de révision sur…"*, *"ajoute le TE de MAD au calendrier"* | `heig:flashcards`, `heig:calendar` |
+| *"fais-moi un planning de révision pour les vacances, absent du 27 au 30"* | `heig:revision-plan` |
 
 Generated documents and videos go to `~/Documents/HEIG-Kit` and open automatically; the assistant reuses what it already
 generated before creating anything new.

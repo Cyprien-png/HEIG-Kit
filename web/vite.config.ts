@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const PDFJS = path.join(path.dirname(fileURLToPath(import.meta.url)), "node_modules", "pdfjs-dist");
+const PDFJS = path.join(path.dirname(fileURLToPath(import.meta.url)), "node_modules", "tiny-editor", "dist-lib", "pdfjs");
 const PDFJS_ASSETS = ["cmaps", "standard_fonts", "wasm", "iccs"];
 
 function* walk(dir: string, base = ""): Generator<string> {
@@ -16,7 +16,7 @@ function* walk(dir: string, base = ""): Generator<string> {
   }
 }
 
-/** The files pdf.js loads at run time (fonts, character maps, decoders), published under /pdfjs/ in the build and in development. */
+/** The files the pdf.js of tiny-editor loads at run time (fonts, character maps, decoders), published under /pdfjs/ in the build and in development. */
 function pdfjsAssets(): Plugin {
   return {
     name: "pdfjs-assets",
@@ -44,6 +44,8 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), pdfjsAssets()],
   server: {
     port: 5180,
+    // The themes of the courses live next to web/ (themes/, shared with the renderers).
+    fs: { allow: [".."] },
     proxy: {
       "/api": { target: process.env.HEIG_DEV_API ?? "http://127.0.0.1:8766", changeOrigin: true },
       "/files": { target: process.env.HEIG_DEV_API ?? "http://127.0.0.1:8766", changeOrigin: true },

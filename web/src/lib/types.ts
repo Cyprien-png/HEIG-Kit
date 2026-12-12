@@ -171,7 +171,54 @@ export interface LibraryFile {
   modifiedAt: string;
 }
 
-export interface LibraryItem {
+/** Who made a shared item (a deck, a quiz, a document, a video), as the server says it for the current account. */
+export interface Authorship {
+  createdBy?: number;
+  /** The author's name. */
+  author?: string;
+  /** Created by the current account. */
+  mine?: boolean;
+  /** The current account may change it (its author, or an administrator). */
+  editable?: boolean;
+  /** The current account may delete it (administrators only). */
+  deletable?: boolean;
+}
+
+/** The account of the session (GET /api/auth/me). */
+export interface Account {
+  id: number;
+  email: string;
+  name: string;
+  firstName: string;
+  lastName: string;
+  role: "admin" | "student";
+  /** What must be done before anything else: accept the conditions, replace the first password, then connect edu-ID. */
+  setup: "terms" | "password" | "access" | "campus" | null;
+  /** With edu-ID (`campus`) or without (`local`: calendar, timetable, grades and deadlines are closed); null until chosen. */
+  access: "campus" | "local" | null;
+  terms: { version: string; accepted: boolean; acceptedAt?: string };
+  campus: { state: "missing" | "ok" | "expired"; verifiedAt?: string; stored: boolean; unlocked: boolean };
+}
+
+/** An account as the administrators see it (GET /api/admin/users). */
+export interface AdminUser {
+  id: number;
+  email: string;
+  name: string;
+  role: "admin" | "student";
+  disabled: boolean;
+  setup: "terms" | "password" | "access" | "campus" | null;
+  access: "campus" | "local" | null;
+  campus: "missing" | "ok" | "expired";
+  createdAt: string;
+  lastLoginAt?: string;
+  lastActivityAt?: string;
+  requestsDay: number;
+  requestsWeek: number;
+  refusedWeek: number;
+}
+
+export interface LibraryItem extends Authorship {
   kind: "document" | "video";
   name: string;
   title: string;
@@ -183,7 +230,7 @@ export interface LibraryItem {
   tagged: boolean;
 }
 
-export interface Deck {
+export interface Deck extends Authorship {
   id: number;
   course?: string;
   title: string;
@@ -234,6 +281,8 @@ export interface CorrectedExercise {
   answer: string;
   verdict: Verdict;
   points?: { obtained: number; total: number };
+  /** What is right in the student's work. */
+  strengths?: string;
   feedback: string;
   solution?: string;
   cause?: string;
@@ -315,7 +364,7 @@ export interface Workcopy {
   createdAt: string;
   updatedAt: string;
   annotatedPages: number;
-  annotations?: Record<string, import("./annotations").Op[]>;
+  annotations?: import("./pdf").Annotations;
 }
 
 // Past exams (mirrors src/app/pastexams.ts)
@@ -433,7 +482,7 @@ export interface StatusReport {
   login: { sessionSavedAt?: string; cyberlearnToken: boolean; needsCode: boolean; lastGapsOk?: string; lastCyberlearnOk?: string };
   syncs: SyncRun[];
   snapshots: Record<string, { fetchedAt: string; checkedAt: string }>;
-  ingestion: { documents: number; chunks: number; courses: number; lastIndexedAt?: string; pending?: { checkedAt: string; added: number; changed: number; removed: number; indexed: number; courses: string[]; examples: string[] } };
+  ingestion: { documents: number; chunks: number; courses: number; lastIndexedAt?: string; pending?: { checkedAt: string; added: number; changed: number; removed: number; indexed: number; courses: string[]; examples: string[] }; running: boolean; progress?: string; last?: SyncRun };
   requests: { total: number; errors: number; unauthorized: number; lastUnauthorizedAt?: string; lastMcpAt?: string };
   syncing: boolean;
 }
@@ -447,37 +496,28 @@ export interface RequestEntry {
   ms: number;
   tool?: string;
   note?: string;
+  /** The account of the request, when its token named one. */
+  userId?: number;
 }
 
 // Quizzes (mirrors src/app/quizzes.ts)
 
-export interface QuizSummary {
+export type QuizQuestionKind = "truefalse" | "mcq" | "open";
+
+export interface QuizSummary extends Authorship {
   id: number;
-  /** Only true/false statements, only multiple-choice questions (QCM), or both. */
-  kind: "truefalse" | "mcq" | "mixed";
+  kinds: QuizQuestionKind[];
   course?: string;
   title: string;
   description?: string;
   createdAt: string;
   questions: number;
   attempts: number;
-  last?: { attemptId: number; score: number; total: number; finishedAt: string };
+  /** The last attempt, when it was not submitted. */
+  open?: { attemptId: number; answered: number; total: number; startedAt: string };
+  /** `pending` open answers wait for their grade. */
+  last?: { attemptId: number; score: number; total: number; finishedAt: string; pending: number };
   best?: { score: number; total: number };
-}
-
-export interface QuizQuestion {
-  id: number;
-  quizId: number;
-  position: number;
-  statement: string;
-  answer?: boolean;
-  options?: string[];
-  correct?: number[];
-  explanation?: string;
-  source?: string;
-  topic?: string;
-  chapter?: string;
-  section?: string;
 }
 
 export interface QuizAttempt {
@@ -489,10 +529,13 @@ export interface QuizAttempt {
   total: number;
   answered: number;
   score: number;
+  maxScore: number;
+  pending: number;
 }
 
 export interface QuizAnswer {
   questionId: number;
+  kind: QuizQuestionKind;
   position: number;
   statement: string;
   expected?: boolean;
@@ -501,6 +544,14 @@ export interface QuizAnswer {
   options?: string[];
   expectedChoice?: number[];
   choice?: number[];
+  /** An open question: the student's text, the expected answer, and the grade of the AI. */
+  text?: string;
+  reference?: string;
+  criteria?: string;
+  grading?: { feedback: string; strengths?: string };
+  pending: boolean;
+  points: number;
+  maxPoints: number;
   correct: boolean;
   explanation?: string;
   source?: string;
@@ -514,18 +565,75 @@ export interface QuizResult {
   mistakes: QuizAnswer[];
 }
 
-/** The question being asked, without its answer; a QCM has options and says whether several are right. */
-export interface QuizAsked {
+/** True or false, the chosen options of a QCM, or the text of an open answer. */
+export type QuizValue = boolean | number[] | string;
+
+/** A question being played, without its right answer, with what was answered so far. */
+export interface QuizPlayQuestion {
   id: number;
+  kind: QuizQuestionKind;
   position: number;
   statement: string;
   topic?: string;
+  points: number;
   options?: string[];
+  /** A QCM with several right options. */
   multiple?: boolean;
+  value?: QuizValue;
 }
 
-export interface QuizProgress {
-  attempt: QuizAttempt;
-  next?: QuizAsked;
-  result?: QuizResult;
+export interface QuizPlayState {
+  attempt: Omit<QuizAttempt, "score" | "pending">;
+  quiz: { id: number; title: string; course?: string };
+  questions: QuizPlayQuestion[];
+  currentQuestion?: number;
+  flagged: number[];
+}
+
+/** Revision plans (src/app/revision.ts). Days are YYYY-MM-DD texts. */
+export type PlanItemKind = "video" | "reading" | "exercise" | "cards" | "quiz" | "exam" | "review" | "task";
+export type PlanItemStatus = "todo" | "in_progress" | "submitted" | "done" | "skipped";
+export type PlanDayKind = "work" | "off" | "review";
+export type PlanFeeling = "ok" | "shaky" | "lost";
+
+export interface RevisionPlan {
+  id: number;
+  title: string;
+  description?: string;
+  startsOn: string;
+  endsOn: string;
+  archived: boolean;
+  progress: { total: number; done: number; submitted: number; late: number; todayTotal: number; todayDone: number };
+}
+
+export interface RevisionItem {
+  id: number;
+  planId: number;
+  day: string;
+  position: number;
+  kind: PlanItemKind;
+  title: string;
+  instructions?: string;
+  course?: string;
+  ref?: string;
+  resource?: { title: string; href?: string; missing?: boolean };
+  minutes?: number;
+  status: PlanItemStatus;
+  outcome?: { kind: "quiz" | "correction" | "copy" | "cards"; state: "open" | "pending" | "done"; label: string; ratio?: number; href: string };
+  feeling?: PlanFeeling;
+  comment?: string;
+}
+
+export interface RevisionDay {
+  day: string;
+  kind: PlanDayKind;
+  title?: string;
+  note?: string;
+  minutes: number;
+  items: RevisionItem[];
+}
+
+export interface RevisionPlanDetail extends RevisionPlan {
+  today: string;
+  days: RevisionDay[];
 }

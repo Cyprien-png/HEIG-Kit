@@ -1,169 +1,362 @@
-import { CheckIcon, XMarkIcon } from "@heroicons/react/24/outline";
-import type { FormEvent } from "react";
+import { ArrowLeftIcon, ArrowRightIcon, BookmarkIcon, CheckIcon, XMarkIcon } from "@heroicons/react/24/outline";
+import { BookmarkIcon as BookmarkSolid } from "@heroicons/react/24/solid";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Markdown } from "../components/Markdown";
-import { AnswerButton, NextCard, Session, SessionCard } from "../components/Session";
+import { QUIZ_LETTERS, points, typed } from "../components/QuizBits";
+import { AnswerButton, Session, SessionCard, type SlotState } from "../components/Session";
 import { CardBody, type SwipeCardHandle, SwipeCard, cardNumber } from "../components/SwipeCard";
 import { Button, ErrorBox, Kbd, Loading, cx } from "../components/ui";
 import { api, useApi } from "../lib/api";
-import type { QuizAsked, QuizProgress, QuizResult } from "../lib/types";
+import { type SaveState, useQuizSave } from "../lib/quizsave";
+import type { QuizPlayQuestion, QuizPlayState, QuizValue } from "../lib/types";
 
-const LETTERS = "ABCDEFGH";
+const MAX_TEXT = 10_000;
+
+const isAnswered = (v: QuizValue | undefined) => v !== undefined && (typeof v === "string" ? v.trim() !== "" : !Array.isArray(v) || v.length > 0);
 
 /**
- * Plays an attempt full screen, one question per card: a statement is swiped right for true and left for false, a QCM
- * is a form whose options are ticked (letter keys, or a tap) and validated; the result page follows the last one.
+ * Plays an attempt full screen: a statement is swiped right for true and left for false, a QCM is a form whose options
+ * are ticked, an open question a text area. The questions are visited in any order, every answer is saved as it is given
+ * and can be changed until the quiz is submitted from its last page; leaving and coming back finds everything again.
  */
 export function QuizPlay() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const initial = useApi<QuizResult>(`/api/quiz-attempts/${id}`, [id]);
-  const [progress, setProgress] = useState<QuizProgress>();
+  const initial = useApi<QuizPlayState>(`/api/quiz-attempts/${id}/play`, [id]);
+  const [values, setValues] = useState<Record<number, QuizValue | undefined>>({});
+  const [flagged, setFlagged] = useState<number[]>([]);
+  /** The question shown; the one after the last is the summary. */
+  const [index, setIndex] = useState<number>();
+  const [visit, setVisit] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const swipe = useRef<SwipeCardHandle>(null);
+  const questions = initial.data?.questions ?? [];
+  const attemptId = initial.data?.attempt.id;
+  const { save, flush, state: saveState, error: saveError } = useQuizSave(attemptId);
 
-  // The current question is the first one without an answer; a finished attempt goes to its result.
+  // Where it was left; a finished attempt goes to its result.
   useEffect(() => {
-    if (!initial.data) return;
-    const r = initial.data;
-    if (r.attempt.finishedAt) {
-      navigate(`/quiz/attempts/${r.attempt.id}`, { replace: true });
+    const s = initial.data;
+    if (!s) return;
+    if (s.attempt.finishedAt) {
+      navigate(`/quiz/attempts/${s.attempt.id}`, { replace: true });
       return;
     }
-    const next = r.answers.find((a) => (a.options ? a.choice === undefined : a.answer === undefined));
-    setProgress({
-      attempt: r.attempt,
-      next: next ? { id: next.questionId, position: next.position, statement: next.statement, topic: next.topic, ...(next.options ? { options: next.options, multiple: (next.expectedChoice?.length ?? 0) > 1 } : {}) } : undefined,
-    });
+    setValues(Object.fromEntries(s.questions.map((q) => [q.id, q.value])));
+    setFlagged(s.flagged);
+    const left = s.questions.findIndex((q) => q.id === s.currentQuestion);
+    const next = s.questions.findIndex((q) => !isAnswered(q.value));
+    setIndex(left >= 0 ? left : next >= 0 ? next : s.questions.length);
   }, [initial.data, navigate]);
 
-  const [choice, setChoice] = useState<number[]>([]);
-  const nextId = progress?.next?.id;
-  useEffect(() => setChoice([]), [nextId]);
-
-  const answer = useCallback(
-    async (value: boolean | number[]) => {
-      if (!progress?.next || busy) return;
-      setBusy(true);
-      try {
-        const body = typeof value === "boolean" ? { answer: value, questionId: progress.next.id } : { choice: value, questionId: progress.next.id };
-        const r = await api<QuizProgress>(`/api/quiz-attempts/${progress.attempt.id}/answers`, { method: "POST", json: body });
-        if (r.result) navigate(`/quiz/attempts/${r.attempt.id}`, { replace: true });
-        else setProgress(r);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBusy(false);
-      }
+  const place = useCallback(
+    (body: { currentQuestion?: number; flagged?: number[] }) => {
+      // Only a convenience: a lost one is not worth an error.
+      if (attemptId !== undefined) void api(`/api/quiz-attempts/${attemptId}/place`, { method: "PUT", json: body }).catch(() => undefined);
     },
-    [progress, busy, navigate],
+    [attemptId],
   );
 
-  const finish = async () => {
-    if (!progress || !confirm("Terminer maintenant ? Les questions restantes compteront comme fausses.")) return;
-    await api(`/api/quiz-attempts/${progress.attempt.id}/finish`, { method: "POST" });
-    navigate(`/quiz/attempts/${progress.attempt.id}`, { replace: true });
-  };
+  const total = questions.length;
+  const go = useCallback(
+    (to: number) => {
+      const target = Math.max(0, Math.min(total, to));
+      setIndex(target);
+      setVisit((v) => v + 1);
+      if (target < total) place({ currentQuestion: questions[target].id });
+      void flush();
+    },
+    [total, questions, place, flush],
+  );
 
-  const options = progress?.next?.options;
-  const multiple = progress?.next?.multiple ?? false;
-  const toggle = useCallback((i: number) => setChoice((c) => (multiple ? (c.includes(i) ? c.filter((x) => x !== i) : [...c, i].sort((a, b) => a - b)) : [i])), [multiple]);
+  const question = index !== undefined ? questions[index] : undefined;
+  const value = question ? values[question.id] : undefined;
+
+  const setValue = useCallback(
+    (questionId: number, v: QuizValue | undefined) => {
+      setValues((all) => ({ ...all, [questionId]: v }));
+      save(questionId, v);
+    },
+    [save],
+  );
+
+  const toggle = useCallback(
+    (i: number) => {
+      if (!question) return;
+      const choice = Array.isArray(value) ? value : [];
+      const next = question.multiple ? (choice.includes(i) ? choice.filter((x) => x !== i) : [...choice, i].sort((a, b) => a - b)) : choice.includes(i) ? [] : [i];
+      setValue(question.id, next);
+    },
+    [question, value, setValue],
+  );
+
+  const flag = useCallback(() => {
+    if (!question) return;
+    const next = flagged.includes(question.id) ? flagged.filter((f) => f !== question.id) : [...flagged, question.id];
+    setFlagged(next);
+    place({ flagged: next });
+  }, [question, flagged, place]);
+
+  const submit = async () => {
+    if (attemptId === undefined || busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      if (!(await flush())) throw new Error("Une réponse n'est pas encore enregistrée : vérifiez la connexion, puis réessayez.");
+      await api(`/api/quiz-attempts/${attemptId}/finish`, { method: "POST" });
+      navigate(`/quiz/attempts/${attemptId}`, { replace: true });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (options) {
-        const letter = LETTERS.indexOf(e.key.toUpperCase());
-        const index = letter >= 0 ? letter : /^[1-8]$/.test(e.key) ? Number(e.key) - 1 : -1;
-        if (index >= 0 && index < options.length) toggle(index);
-        else if (e.key === "Enter" && choice.length > 0) void answer(choice);
+      if (index === undefined) return;
+      const typing = e.target instanceof HTMLTextAreaElement;
+      if (typing) {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault();
+          go(index + 1);
+        } else if (e.key === "Escape") e.target.blur();
         return;
       }
-      if (e.key === "ArrowLeft" || e.key === "f" || e.key === "F") swipe.current?.fly(-1);
-      else if (e.key === "ArrowRight" || e.key === "v" || e.key === "V") swipe.current?.fly(1);
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Enter on a focused button or link is that button's.
+      if (e.key === "Enter" && e.target instanceof Element && e.target.closest("button, a")) return;
+      const key = e.key.toLowerCase();
+      if (key === "n" || e.key === "PageDown") go(index + 1);
+      else if (key === "p" || e.key === "PageUp") go(index - 1);
+      else if (!question) return;
+      else if (key === "m") flag();
+      else if (question.kind === "mcq") {
+        const letter = key.length === 1 ? QUIZ_LETTERS.indexOf(key.toUpperCase()) : -1;
+        const i = letter >= 0 ? letter : /^[1-8]$/.test(key) ? Number(key) - 1 : -1;
+        if (i >= 0 && i < question.options!.length) toggle(i);
+        else if (e.key === "Enter" || e.key === "ArrowRight") go(index + 1);
+        else if (e.key === "ArrowLeft") go(index - 1);
+      } else if (question.kind === "truefalse") {
+        if (e.key === "ArrowLeft" || key === "f") swipe.current?.fly(-1);
+        else if (e.key === "ArrowRight" || key === "v") swipe.current?.fly(1);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [options, choice, toggle, answer]);
+  }, [index, question, toggle, go, flag]);
 
   if (initial.error) return <ErrorBox error={initial.error} retry={initial.reload} />;
-  if (!progress) return <Loading />;
-  const { attempt, next } = progress;
+  if (index === undefined) return <Loading />;
+
+  const states: SlotState[] = questions.map((q) => (isAnswered(values[q.id]) ? "done" : flagged.includes(q.id) ? "flagged" : undefined));
+  const isFlagged = question !== undefined && flagged.includes(question.id);
+  const number = question && `${cardNumber(index + 1, total)}${question.points !== 1 ? ` · ${points(question.points)} pts` : ""}`;
+  const shown = saveError ?? error;
 
   return (
     <Session
       back="/quiz"
-      progress={attempt.answered / Math.max(attempt.total, 1)}
-      onFinish={next ? () => void finish() : undefined}
+      slots={{ states, index, onMove: go, noun: "Question", end: "Fin" }}
+      onFinish={question ? () => go(total) : undefined}
       buttons={
-        next &&
-        (next.options ? (
-          <Button variant="primary" className="col-span-2 h-12" disabled={busy || choice.length === 0} onClick={() => void answer(choice)}>
-            <CheckIcon className="h-5 w-5" /> Valider{choice.length > 0 ? ` ${choice.map((i) => LETTERS[i]).join(", ")}` : ""}
-            <span className="hidden md:inline-flex"><Kbd>↵</Kbd></span>
-          </Button>
+        question &&
+        (question.kind === "truefalse" ? (
+          <>
+            <AnswerButton tone="bad" icon={XMarkIcon} label="Faux" kbd="←" chosen={value === false} disabled={busy} onClick={() => swipe.current?.fly(-1)} />
+            <AnswerButton tone="ok" icon={CheckIcon} label="Vrai" kbd="→" chosen={value === true} disabled={busy} onClick={() => swipe.current?.fly(1)} />
+          </>
         ) : (
           <>
-            <AnswerButton tone="bad" icon={XMarkIcon} label="Faux" kbd="←" disabled={busy} onClick={() => swipe.current?.fly(-1)} />
-            <AnswerButton tone="ok" icon={CheckIcon} label="Vrai" kbd="→" disabled={busy} onClick={() => swipe.current?.fly(1)} />
+            <Button className="h-12" disabled={index === 0} onClick={() => go(index - 1)}>
+              <ArrowLeftIcon className="h-5 w-5" /> Précédente
+            </Button>
+            <Button variant="primary" className="h-12" onClick={() => go(index + 1)}>
+              {index === total - 1 ? "Récapitulatif" : "Suivante"} <ArrowRightIcon className="h-5 w-5" />
+              <span className="hidden md:inline-flex"><Kbd>{question.kind === "open" ? "⌘↵" : "↵"}</Kbd></span>
+            </Button>
           </>
         ))
       }
     >
-      {error && <ErrorBox error={error} />}
-      {next ? (
-        <>
-          {attempt.answered + 1 < attempt.total && <NextCard />}
-          {next.options ? (
-            <McqCard key={next.id} question={next} total={attempt.total} choice={choice} onToggle={toggle} onSubmit={() => choice.length > 0 && void answer(choice)} disabled={busy} />
+      <div className="h-full flex flex-col">
+        {shown && <div className="mb-2 shrink-0"><ErrorBox error={shown} /></div>}
+        <div className="relative flex-1 min-h-0">
+          {question ? (
+            <QuestionCard
+              key={`${question.id}-${visit}`}
+              question={question}
+              value={value}
+              number={number!}
+              swipe={swipe}
+              flagged={isFlagged}
+              onFlag={flag}
+              onSwipe={(v) => {
+                setValue(question.id, v);
+                go(index + 1);
+              }}
+              onToggle={toggle}
+              onText={(t) => setValue(question.id, t)}
+            />
           ) : (
-            <SwipeCard key={next.id} ref={swipe} disabled={busy} leftLabel="Faux" rightLabel="Vrai" onSwipe={(d) => void answer(d > 0)}>
-              <SessionCard number={cardNumber(next.position, attempt.total)}>
-                <CardBody>
-                  <Markdown source={next.statement} className="text-xl leading-snug" />
-                </CardBody>
-              </SessionCard>
-            </SwipeCard>
+            <Summary questions={questions} values={values} flagged={flagged} busy={busy} onGo={go} onSubmit={() => void submit()} />
           )}
-        </>
-      ) : (
-        <div className="grid place-items-center h-full">
-          <Button variant="primary" onClick={() => navigate(`/quiz/attempts/${attempt.id}`)}>Voir le résultat</Button>
         </div>
-      )}
+        <SaveLine state={saveState} />
+      </div>
     </Session>
   );
 }
 
-/** A QCM as a form: the question, then its options with their letters, ticked by a tap or a letter key. */
-function McqCard({ question, total, choice, onToggle, onSubmit, disabled }: { question: QuizAsked; total: number; choice: number[]; onToggle: (i: number) => void; onSubmit: () => void; disabled: boolean }) {
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    onSubmit();
-  };
+function SaveLine({ state }: { state: SaveState }) {
   return (
-    <form onSubmit={submit} className="relative h-full">
-      <SessionCard number={cardNumber(question.position, total)} className="cursor-default active:cursor-default">
-        <div className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
-          <Markdown source={question.statement} className="text-lg leading-snug" />
-          <p className="text-xs text-ink-3 mt-2">{question.multiple ? "Plusieurs réponses possibles : cochez toutes les bonnes." : "Une seule réponse."}</p>
-          <fieldset className="mt-3 space-y-2" disabled={disabled}>
-            <legend className="sr-only">Options</legend>
-            {question.options!.map((option, i) => {
-              const on = choice.includes(i);
-              return (
-                <label key={i} className={cx("flex items-start gap-3 rounded-xl border px-3 py-2.5 cursor-pointer transition-colors", on ? "border-accent bg-accent/10" : "border-line hover:bg-surface-2")}>
-                  <input type={question.multiple ? "checkbox" : "radio"} name="option" checked={on} onChange={() => onToggle(i)} className="sr-only" />
-                  <span className={cx("grid place-items-center h-6 w-6 shrink-0 rounded-md text-xs font-semibold font-mono", question.multiple ? "rounded-md" : "rounded-full", on ? "bg-accent text-white" : "bg-surface-2 text-ink-2")}>{LETTERS[i]}</span>
-                  <Markdown source={option} className="flex-1 min-w-0 text-[15px] leading-snug pt-0.5" />
-                </label>
-              );
-            })}
-          </fieldset>
+    <p aria-live="polite" className={cx("shrink-0 pt-1.5 text-center text-[11px]", state === "offline" ? "text-bad font-medium" : "text-ink-3")}>
+      {state === "offline" ? "Non enregistré, nouvel essai en cours…" : state === "saving" ? "Enregistrement…" : "Réponses enregistrées"}
+    </p>
+  );
+}
+
+function FlagButton({ on, onClick }: { on: boolean; onClick: () => void }) {
+  const Icon = on ? BookmarkSolid : BookmarkIcon;
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      title={on ? "Ne plus marquer (M)" : "Marquer pour y revenir (M)"}
+      // On a swiped card, the pointer must not start a drag.
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={onClick}
+      className={cx("-my-1 -mr-1.5 h-8 px-1.5 inline-flex items-center gap-1 rounded-lg text-xs font-medium cursor-pointer", on ? "text-warn" : "text-ink-3 hover:bg-surface-2")}
+    >
+      <Icon className="h-4.5 w-4.5" /> {on ? "Marquée" : "Marquer"}
+    </button>
+  );
+}
+
+interface CardProps {
+  question: QuizPlayQuestion;
+  value: QuizValue | undefined;
+  number: string;
+  swipe: React.RefObject<SwipeCardHandle | null>;
+  flagged: boolean;
+  onFlag: () => void;
+  onSwipe: (value: boolean) => void;
+  onToggle: (i: number) => void;
+  onText: (text: string) => void;
+}
+
+function QuestionCard({ question, value, number, swipe, flagged, onFlag, onSwipe, onToggle, onText }: CardProps) {
+  const corner = <FlagButton on={flagged} onClick={onFlag} />;
+  if (question.kind === "truefalse") {
+    return (
+      <SwipeCard ref={swipe} leftLabel="Faux" rightLabel="Vrai" onSwipe={(d) => onSwipe(d > 0)}>
+        <SessionCard number={number} corner={corner}>
+          <CardBody>
+            <Markdown source={question.statement} className="text-xl leading-snug" />
+            {typeof value === "boolean" && <p className="mt-4 text-xs text-ink-3">Votre réponse : <strong className={value ? "text-ok" : "text-bad"}>{value ? "vrai" : "faux"}</strong></p>}
+          </CardBody>
+        </SessionCard>
+      </SwipeCard>
+    );
+  }
+  return (
+    <SessionCard number={number} corner={corner} className="cursor-default active:cursor-default">
+      <div className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1 flex flex-col">
+        <Markdown source={question.statement} className="text-lg leading-snug" />
+        {question.kind === "mcq" ? (
+          <McqOptions question={question} choice={Array.isArray(value) ? value : []} onToggle={onToggle} />
+        ) : (
+          <OpenAnswer text={typeof value === "string" ? value : ""} onText={onText} />
+        )}
+      </div>
+    </SessionCard>
+  );
+}
+
+/** The options of a QCM with their letters, ticked by a tap or a letter key. */
+function McqOptions({ question, choice, onToggle }: { question: QuizPlayQuestion; choice: number[]; onToggle: (i: number) => void }) {
+  return (
+    <>
+      <p className="text-xs text-ink-3 mt-2">{question.multiple ? "Plusieurs réponses possibles : cochez toutes les bonnes." : "Une seule réponse."}</p>
+      <fieldset className="mt-3 space-y-2">
+        <legend className="sr-only">Options</legend>
+        {question.options!.map((option, i) => {
+          const on = choice.includes(i);
+          return (
+            <label key={i} className={cx("flex items-start gap-3 rounded-xl border px-3 py-2.5 cursor-pointer transition-colors", on ? "border-accent bg-accent/10" : "border-line hover:bg-surface-2")}>
+              <input type="checkbox" checked={on} onChange={() => onToggle(i)} className="sr-only" />
+              <span className={cx("grid place-items-center h-6 w-6 shrink-0 text-xs font-semibold font-mono", question.multiple ? "rounded-md" : "rounded-full", on ? "bg-accent text-accent-ink" : "bg-surface-2 text-ink-2")}>{QUIZ_LETTERS[i]}</span>
+              <Markdown source={option} className="flex-1 min-w-0 text-[15px] leading-snug pt-0.5" />
+            </label>
+          );
+        })}
+      </fieldset>
+    </>
+  );
+}
+
+/** The text of an open answer, with its preview once it holds a formula. */
+function OpenAnswer({ text, onText }: { text: string; onText: (text: string) => void }) {
+  const formula = /\$[^$]+\$/.test(text);
+  return (
+    <div className="mt-3 flex-1 flex flex-col gap-3">
+      <textarea
+        value={text}
+        maxLength={MAX_TEXT}
+        onChange={(e) => onText(e.target.value)}
+        aria-label="Votre réponse"
+        placeholder="Votre réponse… (formules entre $…$)"
+        className="flex-1 min-h-40 w-full resize-none select-text rounded-xl border border-line bg-canvas px-3 py-2.5 text-base md:text-[15px] leading-relaxed text-ink placeholder:text-ink-3 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent"
+      />
+      {formula && (
+        <div className="shrink-0 rounded-xl border border-line px-3 py-2">
+          <p className="text-[11px] text-ink-3 mb-1">Aperçu</p>
+          <Markdown source={typed(text)} className="break-words" />
         </div>
-      </SessionCard>
-    </form>
+      )}
+      <p className="shrink-0 text-xs text-ink-3">Corrigée par l'IA une fois le quiz rendu.</p>
+    </div>
+  );
+}
+
+/** The last page: every question with whether it is answered or marked, then the submission. */
+function Summary({ questions, values, flagged, busy, onGo, onSubmit }: { questions: QuizPlayQuestion[]; values: Record<number, QuizValue | undefined>; flagged: number[]; busy: boolean; onGo: (i: number) => void; onSubmit: () => void }) {
+  const missing = questions.filter((q) => !isAnswered(values[q.id])).length;
+  const open = questions.filter((q) => q.kind === "open" && isAnswered(values[q.id])).length;
+  const marked = questions.filter((q) => flagged.includes(q.id)).length;
+  return (
+    <SessionCard number="Récapitulatif" className="cursor-default active:cursor-default">
+      <div className="flex-1 min-h-0 overflow-y-auto -mx-1 px-1">
+        <p className="text-lg font-semibold">{questions.length - missing} / {questions.length} réponses</p>
+        <p className="text-sm text-ink-2 mt-0.5">
+          {missing === 0 ? "Toutes les questions ont une réponse." : `${missing} question${missing > 1 ? "s" : ""} sans réponse, comptée${missing > 1 ? "s" : ""} fausse${missing > 1 ? "s" : ""}.`}
+          {marked > 0 && ` ${marked} marquée${marked > 1 ? "s" : ""}.`}
+        </p>
+        <ul className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-2">
+          {questions.map((q, i) => {
+            const done = isAnswered(values[q.id]);
+            const mark = flagged.includes(q.id);
+            return (
+              <li key={q.id}>
+                <button
+                  onClick={() => onGo(i)}
+                  aria-label={`Question ${i + 1}${done ? ", répondue" : ", sans réponse"}${mark ? ", marquée" : ""}`}
+                  className={cx("relative h-11 w-full rounded-lg border text-sm font-medium tabular-nums", done ? "border-transparent bg-info-soft text-info" : "border-dashed border-line-strong text-ink-2 hover:bg-surface-2")}
+                >
+                  {i + 1}
+                  {mark && <BookmarkSolid className="absolute -top-1 right-0.5 h-3.5 w-3.5 text-warn" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mt-4 text-xs text-ink-3">Après avoir rendu, les réponses ne peuvent plus changer.{open > 0 && ` ${open} réponse${open > 1 ? "s" : ""} ouverte${open > 1 ? "s" : ""} attendr${open > 1 ? "ont" : "a"} la correction de l'IA, le reste est corrigé tout de suite.`}</p>
+      </div>
+      <div className="shrink-0 pt-4 grid grid-cols-2 gap-3">
+        <Button className="h-12" onClick={() => onGo(questions.length - 1)}><ArrowLeftIcon className="h-5 w-5" /> Revenir</Button>
+        <Button variant="primary" className="h-12" disabled={busy} onClick={onSubmit}><CheckIcon className="h-5 w-5" /> Rendre le quiz</Button>
+      </div>
+    </SessionCard>
   );
 }

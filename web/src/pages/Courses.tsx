@@ -5,6 +5,7 @@ import { CourseChip } from "../components/CourseChip";
 import { type FilterSpec, FilterBar, useFilterState, useFiltered } from "../components/ListFilters";
 import { Badge, Button, Card, Empty, ErrorBox, Input, Loading, PageHeader } from "../components/ui";
 import { api, useApi } from "../lib/api";
+import { useHasCampus } from "../lib/auth";
 import { prettyCourseName } from "../lib/courses";
 import type { CyberlearnCourse, KbCourse, SearchResult, Snapshot } from "../lib/types";
 
@@ -71,11 +72,13 @@ const SPEC: FilterSpec<KbCourse> = {
   text: (c) => [c.course, c.name, ...(c.teachers ?? [])],
   categories: (c) => c.docTypes.map((t) => DOC_TYPE_LABEL[t] ?? t),
   kinds: Object.values(DOC_TYPE_LABEL),
+  families: [{ label: "Supports", all: "Tous les supports", options: Object.values(DOC_TYPE_LABEL) }],
 };
 
 export function Courses() {
   const kb = useApi<{ courses: KbCourse[] }>("/api/kb/courses");
-  const cyberlearn = useApi<Snapshot<CyberlearnCourse[]>>("/api/campus/courses");
+  const campus = useHasCampus();
+  const cyberlearn = useApi<Snapshot<CyberlearnCourse[]>>(campus ? "/api/campus/courses" : null);
   const [params] = useSearchParams();
 
   const indexed = (kb.data?.courses ?? []).filter((c) => c.course);

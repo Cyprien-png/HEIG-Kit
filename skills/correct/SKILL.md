@@ -67,7 +67,9 @@ Follow this method, exercise by exercise (it is also the server's `correct_exerc
    the course's method.
 3. Verdict: `correct` (result and method right), `partial` (right method, calculation slip, missing step or weak
    justification), `wrong` (wrong method or result), `missing` (not done).
-4. For each non-correct exercise: `feedback` shows precisely where the error is (quote the faulty line) and how it
+4. Keep the positive apart from the negative: `strengths` says what is right in the work (correct steps, good ideas,
+   results to keep), even in a wrong exercise, shown in its own green block; `feedback` holds only what is wrong.
+   For each non-correct exercise: `feedback` shows precisely where the error is (quote the faulty line) and how it
    should be done, step by step; `solution` is the full correct solution; `cause` is the probable cause in a few
    words (confused notions, forgotten case, calculation, misread statement, method not mastered…). For correct ones,
    confirm in a sentence and point out a possible improvement of the write-up.
@@ -82,7 +84,7 @@ Write the result as JSON (`.cache/corrections/<id>/result.json`):
     "summary": "Deux exercices sur trois justes. Point fort : … À travailler : …",
     "exercises": [
       { "number": "1", "title": "…", "statement": "…", "answer": "…", "verdict": "correct", "feedback": "Juste. …", "topics": ["…"] },
-      { "number": "2", "answer": "…", "verdict": "wrong", "feedback": "…", "solution": "…", "cause": "…", "topics": ["…"], "points": { "obtained": 1, "total": 4 } }
+      { "number": "2", "answer": "…", "verdict": "wrong", "strengths": "…", "feedback": "…", "solution": "…", "cause": "…", "topics": ["…"], "points": { "obtained": 1, "total": 4 } }
     ],
     "toRevise": ["…"]
   }

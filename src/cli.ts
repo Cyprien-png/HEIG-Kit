@@ -38,6 +38,7 @@ const USAGE = `Usage:
   npm run kb -- exercise <number>  statement and solution of an exercise, e.g. 2.22 (--course MAD)
   npm run kb -- document <id>      extracted text of a document (--pages 41-42)
   npm run kb -- figure <id> <n>    image file of [figure n] of a document (diagram, graph, drawing)
+  npm run kb -- pages <id>         page images of the original PDF of a Cyberlearn document (formulas, layout)
   npm run kb -- courses            indexed courses; kb -- documents <course> lists a course's documents (--type)
 
 Schedule options:
@@ -221,7 +222,12 @@ async function runIngest(
           process.exitCode = 1;
         }
       }
-      if (!only || only === "cyberlearn") {
+      // On the machine of a shared server nobody's edu-ID credentials are in .env: the server indexes Cyberlearn itself,
+      // as the administrator who asks for it on the status page (docs/accounts.md).
+      const noCampus = !process.env.HEIG_EMAIL?.trim() && Boolean(process.env.HEIG_JWT_SECRET?.trim());
+      if (noCampus && only === "cyberlearn") throw new Error("No edu-ID credentials in .env: on a shared server, Cyberlearn is indexed from the status page of the web application (or `npm run remote -- ingest`).");
+      if (noCampus && !only) console.log("Cyberlearn: left to the server, which indexes it from its status page (no edu-ID credentials in .env).");
+      if ((!only && !noCampus) || only === "cyberlearn") {
         // The timetable defines the curriculum: refreshed like for `schedule`, so new courses are picked up.
         const scheduleCodes = scheduleCourses((await loadSchedule(false, debug, mfaCode)).lessons);
         const selection = {

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "katex/dist/katex.min.css";
+/* The classes of the PDF editor, a library: drawn with the colours of this application. */
+@source "../node_modules/tiny-editor/dist-lib/tiny-editor.js";
 
 /* Design tokens: a warm neutral scale with the red of the logo as accent, defined for light and dark, exposed to Tailwind below. */
 :root {
@@ -202,6 +204,11 @@ body {
 }
 .prose-kit svg {
   @apply max-w-full h-auto;
+}
+/* KaTeX draws √ and wide accents as a 400em-wide svg clipped by its span: shrinking it to the span made it vanish. */
+.prose-kit .katex svg {
+  max-width: none;
+  height: inherit;
 }
 /* A drawing (```svg): on paper, whatever the theme, so black strokes and currentColor both show. */
 .prose-kit figure.drawing {

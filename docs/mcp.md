@@ -12,7 +12,7 @@ npm run -s mcp -- --http      # http://127.0.0.1:8766/mcp, header "Authorization
 
 The server also gives clients usage instructions and two prompts (`teacher`, `practice_exam`). Tools that need
 GAPS or Cyberlearn accept an `mfa_code` when edu-ID asks for a two-step login code. Features follow the installed
-modules (knowledge base: `knowledge`; documents: `documents`; animations: `visuals`).
+modules (knowledge base: `knowledge`; documents: `documents`; animations: `visuals`; High quality videos: `hqvideo`).
 
 ## Clients
 
@@ -29,4 +29,5 @@ tool calls, and answers depend on its quality.
 
 The Docker service `mcp` (port 8765) only exposes the knowledge base tools, for clients that cannot reach your computer.
 
-To host it elsewhere, with an account, isolated rendering and downloads, see [the remote server](server.md).
+To host it elsewhere, for you or a whole class, with accounts, isolated rendering and downloads, see
+[the remote server](server.md) and [its accounts](accounts.md).
